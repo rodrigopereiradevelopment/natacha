@@ -10,6 +10,7 @@ dados/embeddings/
 ├── original/     # Fonte da verdade. Textos autorais ficam VERSIONADOS.
 ├── limpo/        # Derivado: deduplicação e filtro. FORA do git.
 ├── acentuado/    # Derivado: acentuação via LanguageTool. FORA do git.
+├── tecnico/      # Texto declarativo separado da persona. VERSIONADO.
 └── relatorios/   # Auditoria pequena (.txt). VERSIONADA.
 ```
 
@@ -24,6 +25,7 @@ dados/embeddings/
 | `original/corpus_wikipedia_dominio.txt` | ❌ não | Importado da Wikipédia. |
 | `limpo/` | ❌ não | Regerado por `scripts/normalizacao/limpar_corpus.py`. |
 | `acentuado/` | ❌ não | Regerado por `scripts/normalizacao/colocar_acentos.py`. |
+| `tecnico/` | ✅ sim | Separação curada (118 linhas) para uso em outra fase, fora do corpus de persona. |
 | `relatorios/` | ✅ sim | Pequenos e úteis para a banca (auditoria do processo). |
 
 ## Pipeline
@@ -40,6 +42,24 @@ Rodando a partir da **raiz do projeto**:
 python3 scripts/normalizacao/limpar_corpus.py
 python3 scripts/normalizacao/colocar_acentos.py
 ```
+
+## Corpus histórico da fase 3 (fixture)
+
+`acentuado/corpus_natacha_acentuado.txt` é o corpus histórico da fase 3
+(3.417 linhas / 164.373 palavras, hash `ef2c1c805f72f0bf22264878593daf0fdc0b386a47c5c5798c3235f82a17f53d`).
+Cumpriu o papel de embeddings e de teste dos scripts de dedup, acento e
+pontuação. Sua forma é predominantemente narração de lista: não deve ser
+reescrito nem entrar no treino da fase 6. Fica congelado como artefato/fixture.
+
+O treino da fase 6 usa apenas os 13 arquivos aprovados listados em
+`docs/arquitetura/corpus_fase6.md`.
+
+## Corpus técnico separado
+
+`tecnico/corpus_tecnico.txt` contém 118 linhas declarativas (C++, redes,
+sistemas) que estavam misturadas ao corpus de identidade. Elas não são voz da
+persona e ficam fora do treino de persona; `tecnico/origem.tsv` guarda a linha
+de origem e a região de cada uma para auditoria.
 
 ## Pesos e vetores
 
