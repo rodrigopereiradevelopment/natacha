@@ -237,6 +237,33 @@ número e falha se ainda restar algum cabeçalho. Rodado sobre a fonte acima, el
 produz um arquivo com hash idêntico ao da cópia usada. O mesmo script reproduz a
 cópia limpa de `cenas_casa_rotina` (47 cabeçalhos removidos).
 
+### 4.2 Hashes dos arquivos acentuados (`acentuado/fase6/`)
+
+Saída da limpeza mínima (acentos e maiúsculas de nomes da lore), lendo de
+`limpo/fase6/` e gravando em `acentuado/fase6/`. Os 11 arquivos não alterados
+têm hash idêntico ao de `limpo/fase6/` (e à seção 4). O `trabalho_e_projetos`
+sofreu a troca `felix` → `Félix` (35 ocorrências), portanto seu hash mudou.
+
+| Arquivo | sha256 |
+|---|---|
+| `casa_e_rotina` | `22280472f64c6d773fe7409e0265b5ce3c12f2d97baa48b357563c315e6f0323` |
+| `emocional_e_ciencia` | `e0d86b6f033660d2b89aa10797596893088868e006fa83165634e50be500678e` |
+| `eventos_e_aprendizado` | `41e5a68a9a06b53df9f2ccb14260ba96d21e34f736b57e1ad60f0961ae9df265` |
+| `festa_junina` | `bc0acb91ae81215ff28d19c3dd27a65b58c49aa13aba6633c1a4fe6293c79e40` |
+| `natal` | `eb12b3027a4a6a3e6ce063b1c891746a3cd0e2d1b43ace905abdfb0c974f59cb` |
+| `noite_da_leitura` | `5acb1b839f6691a48a84abec17f63f5032f9bf9e42b4737198310084f35cff26` |
+| `noite_de_musica` | `a2840d92c0a655afa0feb463d3cfaffdc3bf92e56b9794ba7c7daf485c819b4d` |
+| `trabalho_e_projetos` (acentuado) | `bda9d7b3f48927553c3a8f85040b82e0f63a03d4525f3a89a1950007ff33217f` |
+| `aniversario_primeiro_neoronio` | `ab9d0983980e94820a24836351ad0d4954d5b90be451b85c125b26468856b07a` |
+| `almoco_domingo` | `c732d8379236c22d0d8ab61069532f6eca34c3645d6b1782ac9614cc8d6db391` |
+| `churrasco_familia` | `047ef2d19ab39c00da2f9e527cacaa76a610cec7e416179ecf5357cd8f2561ba` |
+| `secao_pipoca` | `2f31f4dac85283ba69cea255896771796b996b325223c7d42f7cb818d4b5ee26` |
+| `corpus_original` | `7f3d3526052dd4624e55d7d749c5fa9107e3a4ce880e1f3fc029e694fd78475a` |
+
+Nota: `churrasco_familia` aparece nesta tabela pelo hash de `limpo/fase6/` (cópia
+byte-idêntica), mas **não** foi gravado em `acentuado/fase6/` nesta sessão —
+ficou para diff linha a linha na próxima sessão.
+
 Pipeline da limpeza mínima:
 
 1. Para cada um dos 13 aprovados, criar uma cópia de trabalho em
