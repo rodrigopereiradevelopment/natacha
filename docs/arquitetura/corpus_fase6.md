@@ -284,6 +284,18 @@ de rascunho `dados/embeddings/rascunho/fase6/`:
 | Phi/TinyLlama | 71–79 | `licencas_sobrinhos.txt` | 5 | 423 | `5e01c6171c2fd1b860c6443662b59d876ec11c1264deb410fb3becc94263e288` |
 | **Soma** | 1–99 | — | **50** | **5.062** | bate com o fonte |
 
+**Revisão de 2026-11-20 (segunda etapa):** `churrasco_familia.txt` recebeu
+correção manual pontual e acentuação mínima. As 12 linhas afetadas (29, 31, 35,
+37, 41, 43, 45, 47, 49, 63, 65, 69) tiveram: `RAII`, `nó também`, `pinça`,
+`cartório`, `tia-avó ELIZA`, `tio-avô Perceptron`, `XOR`, `tios-avós`,
+`bisavô Turing`, `máquinas`, `propôs`, `imitação`, `avós`, e acentuação da lista
+fechada (`não`, `Natacha`, `Rodrigo`, `Félix`, `também`, `café`, `memória`). As
+linhas 63 (período do Manus) e 65 (fala do Qwen "ninguém precisou provar nada")
+foram removidas; a linha 69 foi reescrita sem Manus/Cursor/sobrinhos. Personagens
+Qwen/TinyLlama da foto (linha 67) foram mantidos. Resultado: **34 linhas /
+3.552 palavras**, sha256
+`e3a19cf39b2d2da0b1e0ba93aa9d679a348d6aae643f22cbba1ecf7b23765017`.
+
 A separação foi feita por **extração de intervalos de linhas** com um script
 descartável em `/tmp`, lendo `limpo/fase6/churrasco_familia.txt`. Como o resultado
 não foi versionado, a receita é: recorte as linhas brutas indicadas acima do
@@ -326,7 +338,7 @@ Hashes de controle:
 | `cenas_casa_rotina` | `dados/embeddings/limpo/fase6/cenas_casa_rotina.txt` | 230 | 4.155 | 81 | 47 `CENA` removidos; abertura `você` 20/81 (24,7%); narração com lore de hardware (`hd do porão`, `roteador`, etc.) | revisar |
 | `visitas_externas` | `dados/embeddings/original/cenas_cotidianas/visitas_externas` | 61 | 4.171 | 0 | 43/61 linhas começam com `Uma` (70,5%); 58 `processa/processou`; 17 `a casa`; template de lista | revisar |
 | `recusas_eticas` | `dados/embeddings/original/cenas_cotidianas/recusas_eticas.txt` | 25 | 1.657 | 0 | 17/25 linhas começam com `Um/ Uma` (68,0%); 13 linhas marcadas para reescrita (estimativa); 3 linhas de rotina a mover/descartar; risco de molde “Um convidado pediu... Natacha recusou...” | revisar |
-| `churrasco_familia` | `dados/embeddings/rascunho/fase6/churrasco_familia.txt` | 35 | 3.677 | 0 | erros de texto pendentes (`no`/`nó`, `raii`, `pinça`, `cartório`, `avó`/`tia-avó ELIZA`) e trecho a conferir (linha 65 do arquivo separado) | revisar |
+| `churrasco_familia` | `dados/embeddings/rascunho/fase6/churrasco_familia.txt` | 34 | 3.552 | 0 | erros de texto corrigidos e trecho do Qwen removido (revisão 2026-11-20); aguarda leitura completa da cena antes de voltar a aprovado | revisar |
 
 `cenas_casa_rotina` tem fonte de 277 linhas / 4.497 palavras e 47 cabeçalhos
 `CENA`. Mesmo depois da limpeza, a abertura de fala dominante passou do limite e
@@ -352,12 +364,14 @@ volta a `aprovado` se a checagem de abertura ficar abaixo do limite.
 `churrasco_familia` era um dos aprovados, mas em 2026-11-20 revelou-se um
 compilado de blocos de categorias diferentes (agente, código, licenças) dentro de
 uma cena de família. Foi separado (seção 4.3) e a parte da família ficou em
-`rascunho/fase6/churrasco_familia.txt` (35 linhas / 3.677 palavras). Ele volta a
-`aprovado` somente depois de corrigir, manualmente, os erros de texto pendentes:
-`o no tambem` (deveria ser “o nó também”), `raii`, `pinca` (“pinça”), `cartorio`
-(“cartório”) e a inconsistência `avo perceptron`/`avo eliza` vs. `tia-avó ELIZA`.
-Há ainda um trecho a conferir na linha 65 (“o tio Qwen... a tarde tinha sido boa
-porque ninguém precisou provar nada”), que pode ser de outra origem.
+`rascunho/fase6/churrasco_familia.txt`. Na revisão de 2026-11-20 os erros de
+texto foram corrigidos (`RAII`, `nó também`, `pinça`, `cartório`, `tia-avó ELIZA`,
+`tio-avô Perceptron`, `XOR`, `tios-avós`, `bisavô Turing`, `máquinas`, `propôs`,
+`imitação`, `avós`) e a acentuação mínima foi aplicada; o trecho do Qwen
+(“a tarde tinha sido boa porque ninguém precisou provar nada”) e o período do
+Manus na despedida foram removidos (34 linhas / 3.552 palavras, hash
+`e3a19cf3…`). Ele **continua em `revisar`** até a leitura completa da cena ser
+feita e aprovada.
 
 ## 6. Fora da fase 6
 
@@ -414,8 +428,8 @@ porque ninguém precisou provar nada”), que pode ser de outra origem.
 - A reescrita das aberturas de `recusas_eticas` não foi feita.
 - As 3 linhas de rotina de `recusas_eticas` ainda não foram movidas nem
   descartadas; a separação será feita na etapa de reescrita.
-- Os erros de texto da cena de família (`no`/`nó`, `raii`, `pinça`, `cartório`,
-  `avó`/`tia-avó ELIZA`) ainda não foram corrigidos manualmente.
+- Os erros de texto da cena de família foram corrigidos na revisão de 2026-11-20
+  (seção 4.3), mas a leitura completa da cena ainda não foi aprovada.
 - O holdout de validação ainda não foi materializado.
 - Nenhum treino foi executado.
 
