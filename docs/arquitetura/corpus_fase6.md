@@ -2,7 +2,7 @@
 
 **Data:** 2026-11-19
 **Estado:** revisão final; primeiro commit da fase 6. Nenhum corpus foi aplicado ou movido.
-**Decisão:** o corpus histórico da fase 3 fica congelado como artefato/fixture e não entra no treino da fase 6. A fase 6 começa com os **12** arquivos aprovados abaixo; com a aprovação do `churrasco_familia` em 2026-11-21, são **13**.
+**Decisão:** o corpus histórico da fase 3 fica congelado como artefato/fixture e não entra no treino da fase 6. A fase 6 começa com os **12** arquivos aprovados abaixo; com a aprovação do `churrasco_familia` e da reescrita de `recusas_eticas` em 2026-11-21, são **14**.
 
 ## 1. Escopo
 
@@ -21,8 +21,9 @@ Em **2026-11-20**, o `churrasco_familia.txt` foi separado em quatro arquivos
 (cena de família, `agente_manus`, `codigo_cursor`, `licencas_sobrinhos`), porque o
 arquivo registrado continha blocos de categorias diferentes. A partir dessa
 separação, a fase 6 ficou com **12 aprovados**. Em **2026-11-21**, o
-`churrasco_familia` foi aprovado e a fase voltou a **13**. A receita da separação
-está na seção 4.3.
+`churrasco_familia` foi aprovado e a fase voltou a **13**; no mesmo dia, a
+reedição das aberturas de `recusas_eticas` foi aprovada e a fase chegou a **14**.
+A receita da separação está na seção 4.3 e a da reescrita na seção 5.
 
 ## 2. Método reproduzível
 
@@ -126,8 +127,9 @@ palavra; veja a seção 3.1.
 | `almoco_domingo` | narrativa | `dados/embeddings/original/cenas_cotidianas/almoco_domingo.txt` | 50 | 5.442 | 0 | 0,0% | discurso indireto² | aprovado |
 | `secao_pipoca` | narrativa | `dados/embeddings/original/cenas_cotidianas/secao_pipoca.txt` | 50 | 5.490 | 0 | 0,0% | discurso indireto² | aprovado |
 | `churrasco_familia` | narrativa | `dados/embeddings/rascunho/fase6/churrasco_familia.txt` | 34 | 3.555 | 0 | 0,0% | discurso indireto³ | aprovado |
+| `recusas_eticas` | narrativa | `dados/embeddings/original/cenas_cotidianas/recusas_eticas_reeescrita.txt` | 22 | 1.510 | 0 | 0,0% | aberturas variadas⁴ | aprovado |
 | `corpus_original` | misto | `dados/embeddings/original/corpus_original.txt` | 51 | 3.740 | 5 | 9,8% | `isso` 1/5 (20%, amostra pequena) | aprovado |
-| **Total** | — | **13 arquivos** | **1.552** | **38.182** | **905** | **58,3%** | — | — |
+| **Total** | — | **14 arquivos** | **1.574** | **39.692** | **905** | **57,5%** | — | — |
 
 > **Histórico (2026-11-19):** antes da separação, eram **13 arquivos / 1.568 linhas /
 > 39.689 palavras / 905 falas (57,7%)**, incluindo `churrasco_familia` (50 linhas /
@@ -135,7 +137,9 @@ palavra; veja a seção 3.1.
 >
 > **Atualização (2026-11-21):** com o `churrasco_familia` aprovado na versão de
 > 34 linhas / 3.555 palavras, o conjunto voltou a **13 arquivos / 1.552 linhas /
-> 38.182 palavras / 905 falas (58,3%)**.
+> 38.182 palavras / 905 falas (58,3%)**; com a reescrita de `recusas_eticas`
+> (22 linhas / 1.510 palavras), chegou a **14 arquivos / 1.574 linhas /
+> 39.692 palavras / 905 falas (57,5%)**.
 
 ¹ `aniversario_primeiro_neoronio` tem 5 linhas com falas entre aspas no meio da
 prosa; por isso a contagem estrita dá 0.
@@ -146,6 +150,10 @@ linha de diálogo. A contagem estrita não mede a qualidade da cena nesses casos
 ³ `churrasco_familia` é prosa narrativa com falas embutidas no parágrafo; por isso
 a contagem estrita dá 0. Fica em `rascunho/fase6/`, fora de `acentuado/fase6/`.
 
+⁴ `recusas_eticas_reeescrita.txt` é a versão com aberturas variadas e sem as 3
+cenas de rotina; 22 parágrafos, 0 falas estritas. O texto original fica em
+`recusas_eticas.txt` (25 parágrafos / 1.657 palavras).
+
 O `trabalho_e_projetos` é o único derivado da tabela. A fonte é
 `dados/embeddings/original/cenas_cotidianas/trabalho _e_projetos.txt`
 (375 linhas, 4.303 palavras, 50 cabeçalhos `CENA`). A cópia usada tem 325 linhas
@@ -155,46 +163,47 @@ e 3.931 palavras, sem cabeçalhos. A receita de reprodução está na seção 4.
 
 | Modo | Arquivos | Linhas | Palavras | Diálogo estrito | % diálogo no grupo | % das palavras do corpus |
 |---|---:|---:|---:|---:|---:|---:|
-| diálogo | 8 | 1.342 | 18.251 | 900 | 67,1% | 47,8% |
-| misto | 1 | 51 | 3.740 | 5 | 9,8% | 9,8% |
-| narrativa | 4 | 159 | 16.191 | 0 | 0,0% | 42,4% |
-| **Total** | **13** | **1.552** | **38.182** | **905** | **58,3%** | **100,0%** |
+| diálogo | 8 | 1.342 | 18.251 | 900 | 67,1% | 46,0% |
+| misto | 1 | 51 | 3.740 | 5 | 9,8% | 9,4% |
+| narrativa | 5 | 181 | 17.701 | 0 | 0,0% | 44,6% |
+| **Total** | **14** | **1.574** | **39.692** | **905** | **57,5%** | **100,0%** |
 
-A proporção de **58,3%** é de **linhas**, não de palavras. Em palavras, os quatro
-arquivos narrativos somam **16.191 palavras (42,4%)** do corpus aprovado, contra
-**18.251 palavras (47,8%)** dos oito arquivos de diálogo. O `corpus_original`
+A proporção de **57,5%** é de **linhas**, não de palavras. Em palavras, os cinco
+arquivos narrativos somam **17.701 palavras (44,6%)** do corpus aprovado, contra
+**18.251 palavras (46,0%)** dos oito arquivos de diálogo. O `corpus_original`
 (misto) entra no pool narrativo para o sampler (seção 3.3).
 
 Os seis candidatos com 0% de diálogo estrito eram: `aniversario_primeiro_neoronio`,
 `almoco_domingo`, `churrasco_familia`, `secao_pipoca`, `recusas_eticas` e
-`visitas_externas`. Desses, quatro ficaram aprovados como **narrativa**
-(`aniversario_primeiro_neoronio`, `almoco_domingo`, `secao_pipoca` e
-`churrasco_familia`) e dois ficaram em **revisar** (`recusas_eticas` e
-`visitas_externas`).
+`visitas_externas`. Desses, cinco ficaram aprovados como **narrativa**
+(`aniversario_primeiro_neoronio`, `almoco_domingo`, `secao_pipoca`,
+`churrasco_familia` e `recusas_eticas`) e um ficou em **revisar**
+(`visitas_externas`).
 
 ### 3.2 Checagem de abertura no conjunto final
 
-Além da checagem por arquivo, a abertura foi medida no conjunto dos **13 aprovados**:
-1.552 linhas não vazias e 905 falas estritas. A abertura é a primeira palavra,
+Além da checagem por arquivo, a abertura foi medida no conjunto dos **14 aprovados**:
+1.574 linhas não vazias e 905 falas estritas. A abertura é a primeira palavra,
 sem marcador de fala, em minúsculas. A medição foi repetida em **2026-11-21**,
-depois da limpeza de acentuação e da entrada do `churrasco_familia`.
+depois da limpeza de acentuação, da entrada do `churrasco_familia` e da reescrita
+de `recusas_eticas`.
 
-| Abertura | Linhas (de 1.552) | % linhas | Falas (de 905) | % falas |
+| Abertura | Linhas (de 1.574) | % linhas | Falas (de 905) | % falas |
 |---|---:|---:|---:|---:|
-| `o` | 124 | 8,0% | 24 | 2,7% |
-| `você` | 81 | 5,2% | 77 | 8,5% |
-| `ele` | 79 | 5,1% | 51 | 5,6% |
-| `a` | 69 | 4,4% | 21 | 2,3% |
-| `não` | 65 | 4,2% | 60 | 6,6% |
-| `então` | 60 | 3,9% | 60 | 6,6% |
-| `Natacha` | 57 | 3,7% | 0 | 0,0% |
-| `Rodrigo` | 53 | 3,4% | 0 | 0,0% |
-| `Um` | 11 | 0,7% | 2 | 0,2% |
-| `Uma` | 4 | 0,3% | 1 | 0,1% |
+| `o` | 125 | 7,9% | 24 | 2,7% |
+| `você` | 81 | 5,1% | 77 | 8,5% |
+| `ele` | 79 | 5,0% | 51 | 5,6% |
+| `a` | 71 | 4,5% | 21 | 2,3% |
+| `não` | 65 | 4,1% | 60 | 6,6% |
+| `então` | 60 | 3,8% | 60 | 6,6% |
+| `Natacha` | 57 | 3,6% | 0 | 0,0% |
+| `Rodrigo` | 54 | 3,4% | 0 | 0,0% |
+| `Um` | 14 | 0,9% | 2 | 0,2% |
+| `Uma` | 5 | 0,3% | 1 | 0,1% |
 
-Nenhuma abertura passou de 10%. A maior abertura de linha é `o` (8,0%) e a maior
+Nenhuma abertura passou de 10%. A maior abertura de linha é `o` (7,9%) e a maior
 abertura de fala é `você` (8,5%). O item 4 da revisão está fechado para o conjunto
-atual de 13 aprovados.
+atual de 14 aprovados.
 
 ### 3.3 Política de mistura para o treino
 
@@ -202,12 +211,12 @@ Alvo: **50% das palavras de diálogo e 50% de narrativa** por época. Para este
 alvo, `corpus_original` (misto) entra no pool narrativo, porque é prosa com
 poucas falas em linha própria.
 
-A mistura bruta atual (13 aprovados) é:
+A mistura bruta atual (14 aprovados) é:
 
-- diálogo: 18.251 palavras (47,8%);
-- narrativa + misto: 19.931 palavras (52,2%).
+- diálogo: 18.251 palavras (46,0%);
+- narrativa + misto: 21.441 palavras (54,0%).
 
-O desvio é de **2,2 pontos percentuais** (47,8% de diálogo contra o alvo de 50%),
+O desvio é de **4,0 pontos percentuais** (46,0% de diálogo contra o alvo de 50%),
 então o sampler precisa puxar o diálogo para cima. O sampler deve **reamostrar**,
 não descartar arquivos: cada época retira aproximadamente metade das palavras do
 pool de diálogo e metade do pool narrativo, proporcionalmente ao tamanho de cada
@@ -232,10 +241,13 @@ Data de referência: **2026-11-19**.
 | `almoco_domingo` | `c732d8379236c22d0d8ab61069532f6eca34c3645d6b1782ac9614cc8d6db391` |
 | `secao_pipoca` | `2f31f4dac85283ba69cea255896771796b996b325223c7d42f7cb818d4b5ee26` |
 | `corpus_original` | `7f3d3526052dd4624e55d7d749c5fa9107e3a4ce880e1f3fc029e694fd78475a` |
+| `recusas_eticas` (reescrita) | `f65df9ff58c85f2489b2c9b35eb49fb543b93b7d2a2edafbc2823a4fd1e319bc` |
 
 `churrasco_familia` entrou depois, em 2026-11-21, e não passa por `limpo/` nem
 por `acentuado/`; o hash da versão aprovada em `rascunho/fase6/` é
 `4a0c04195b3f2d229bda3e5178e720ad2737ec326ef0f8e18d20122932662789` (seção 4.3).
+`recusas_eticas` entrou como `recusas_eticas_reeescrita.txt`, em `original/`,
+também fora de `acentuado/fase6/` (seção 5).
 
 ### 4.1 Reprodutibilidade do `trabalho_e_projetos`
 
@@ -284,9 +296,10 @@ sofreu a troca `felix` → `Félix` (35 ocorrências), portanto seu hash mudou.
 | `secao_pipoca` | `2f31f4dac85283ba69cea255896771796b996b325223c7d42f7cb818d4b5ee26` |
 | `corpus_original` | `7f3d3526052dd4624e55d7d749c5fa9107e3a4ce880e1f3fc029e694fd78475a` |
 
-Nota: `churrasco_familia` **não** aparece nesta tabela porque foi aprovado em
-2026-11-21 a partir de `rascunho/fase6/`, sem passar pela limpeza em
-`acentuado/fase6/`. O hash da versão aprovada está na seção 4.3.
+Nota: `churrasco_familia` e `recusas_eticas` **não** aparecem nesta tabela
+porque foram aprovados em 2026-11-21 a partir de `rascunho/fase6/` e de
+`original/`, sem passar pela limpeza em `acentuado/fase6/`. Os hashes das versões
+aprovadas estão nas seções 4.3 e 5.
 
 ### 4.3 Reprodutibilidade da separação do `churrasco_familia` (2026-11-20)
 
@@ -380,7 +393,8 @@ Hashes de controle:
 | `cenas_casa_rotina` (fonte, com `CENA`) | `c6324b7c685accadda7ea67843ce095f18d5b917c79e0a824307b55c647e08cb` |
 | `cenas_casa_rotina` (cópia limpa, `revisar`) | `d8bc286359a047793e93d5e85dbfb896d51ded8ed107c7ce0905bafad9f81a8d` |
 | `visitas_externas` (`revisar`) | `0c03e6d12702f54f226e543f82e54705631ae3aaf0b8e7f29a87016b05fcb7a9` |
-| `recusas_eticas` (`revisar`) | `7ce60cc4f684914149497a7078dc56bfbdfef091f60c1699b91755c11f664639` |
+| `recusas_eticas` (fonte original) | `7ce60cc4f684914149497a7078dc56bfbdfef091f60c1699b91755c11f664639` |
+| `recusas_eticas_reeescrita` (aprovado) | `f65df9ff58c85f2489b2c9b35eb49fb543b93b7d2a2edafbc2823a4fd1e319bc` |
 | corpus histórico da fase 3 | `ef2c1c805f72f0bf22264878593daf0fdc0b386a47c5c5798c3235f82a17f53d` |
 
 ## 5. Arquivos em revisão
@@ -389,9 +403,9 @@ Hashes de controle:
 |---|---|---:|---:|---:|---|---|
 | `cenas_casa_rotina` | `dados/embeddings/limpo/fase6/cenas_casa_rotina.txt` | 230 | 4.155 | 81 | 47 `CENA` removidos; abertura `você` 20/81 (24,7%); narração com lore de hardware (`hd do porão`, `roteador`, etc.) | revisar |
 | `visitas_externas` | `dados/embeddings/original/cenas_cotidianas/visitas_externas` | 61 | 4.171 | 0 | 43/61 linhas começam com `Uma` (70,5%); 58 `processa/processou`; 17 `a casa`; template de lista | revisar |
-| `recusas_eticas` | `dados/embeddings/original/cenas_cotidianas/recusas_eticas.txt` | 25 | 1.657 | 0 | 17/25 linhas começam com `Um/ Uma` (68,0%); 13 linhas marcadas para reescrita (estimativa); 3 linhas de rotina a mover/descartar; risco de molde “Um convidado pediu... Natacha recusou...” | revisar |
 
 `churrasco_familia` saiu desta tabela em 2026-11-21 (aprovado; seção 4.3).
+`recusas_eticas` saiu desta tabela em 2026-11-21 (aprovado; seção 5).
 
 `cenas_casa_rotina` tem fonte de 277 linhas / 4.497 palavras e 47 cabeçalhos
 `CENA`. Mesmo depois da limpeza, a abertura de fala dominante passou do limite e
@@ -401,18 +415,17 @@ a narração ainda repete o molde de hardware. Ele fica fora desta fase.
 prosa, não falas. O problema é estrutural: cada linha é uma variação de
 `Uma ...` seguida de `Natacha processou ...`. Ele fica fora desta fase.
 
-`recusas_eticas` é a única categoria de contraste ético do corpus, mas 17 das 25
-linhas abrem com `Um/ Uma` e repetem a estrutura “pedido → recusa → alternativa”.
-Com apenas 25 linhas, o risco de virar molde é alto. A decisão ética de cada cena
-não muda; o que precisa mudar é a abertura.
+`recusas_eticas` é a única categoria de contraste ético do corpus. A versão
+original tinha 17 das 25 linhas abertas com `Um/ Uma` (68,0%) e 3 cenas de rotina
+do Rodrigo (banheiro/velas, lista de presença, convite do churrasco).
 
-A contagem de **13 linhas marcadas** para reescrita é uma **estimativa da revisão
-manual**, não uma contagem verificada linha a linha. A medição de abertura é
-17/25 (68,0%). Antes de reescrever, separar as **3 linhas de rotina** candidatas
-— banheiro/velas, lista de presença e convite de churrasco (linhas 8, 10 e 11) —
-para `casa_e_rotina` ou descarte. A cena da prima que quer ameaçar o vizinho
-(linha 23) entra na reescrita por tom cruel. Depois da reescrita, o arquivo só
-volta a `aprovado` se a checagem de abertura ficar abaixo do limite.
+**Reescrita aprovada em 2026-11-21:** `recusas_eticas_reeescrita.txt` tem
+**22 parágrafos / 1.510 palavras**, hash `f65df9ff…`. Foram **19 aberturas
+reescritas** (artigo, advérbio ou situação inicial — `Na festa`, `Mais tarde`,
+`No cadastro`, `Em silêncio`, etc.), eliminando o molde `Um/ Uma`; as 3 cenas de
+rotina foram removidas. A maior abertura do arquivo caiu de 68,0% para
+**13,6%** (`um` 3/22) e, no conjunto de 14 aprovados, a checagem ficou em
+**7,9%** (linha) e **8,5%** (fala).
 
 `churrasco_familia` era um dos aprovados, mas em 2026-11-20 revelou-se um
 compilado de blocos de categorias diferentes (agente, código, licenças) dentro de
@@ -424,7 +437,7 @@ texto foram corrigidos (`RAII`, `nó também`, `pinça`, `cartório`, `tia-avó 
 (“a tarde tinha sido boa porque ninguém precisou provar nada”) e o período do
 Manus na despedida foram removidos. Em 2026-11-21 recebeu acentos, nomes próprios
 e capitalização (34 linhas / 3.555 palavras, hash `4a0c0419…`) e foi **aprovado**,
-voltando aos 13 aprovados.
+voltando aos 13 aprovados (e, com `recusas_eticas`, aos 14 no mesmo dia).
 
 ## 6. Fora da fase 6
 
@@ -449,8 +462,8 @@ voltando aos 13 aprovados.
 ## 7. Observações de molde e falsos positivos
 
 - `não vou X, vou Y`: **0** em todos os 16 candidatos.
-- `não vou`: 4 ocorrências nos 13 aprovados (o `churrasco_familia` não tem
-  nenhuma), todas em fala legítima, sem a
+- `não vou`: 4 ocorrências nos 14 aprovados (o `churrasco_familia` e o
+  `recusas_eticas` não têm nenhuma), todas em fala legítima, sem a
   construção `não vou X, vou Y`:
   - `emocional_e_ciencia`: 2;
   - `noite_de_musica`: 1;
@@ -470,40 +483,84 @@ voltando aos 13 aprovados.
   hardware.
 - `visitas_externas`: não tem fala estrita; o bloqueio é o template de linha
   `Uma ...` em 70,5% e a repetição de `processa/processou`.
-- `recusas_eticas`: 17/25 linhas começam com `Um/ Uma`; não é o template de
-  `visitas_externas`, mas é repetição suficiente para virar molde de recusa.
-  Por isso foi movido para `revisar`; a reescrita deve variar apenas as
-  aberturas, preservando a decisão ética de cada caso.
+- `recusas_eticas`: a versão original tinha 17/25 linhas abertas com
+  `Um/ Uma`; a reescrita aprovada em 2026-11-21 variou as aberturas e removeu
+  as 3 cenas de rotina (seção 5), reduzindo a maior abertura para 13,6%.
 
 ## 8. O que não foi feito
 
 - O corpus histórico não foi alterado.
-- Nenhum arquivo de `original/` foi reescrito nem sobrescrito.
-- A reescrita das aberturas de `recusas_eticas` não foi feita.
-- As 3 linhas de rotina de `recusas_eticas` ainda não foram movidas nem
-  descartadas; a separação será feita na etapa de reescrita.
+- Nenhum arquivo de `original/` foi sobrescrito; `recusas_eticas` ganhou uma
+  versão nova, `recusas_eticas_reeescrita.txt` (seção 5).
+- A reescrita das aberturas de `recusas_eticas` e a remoção das 3 cenas de
+  rotina foram concluídas e aprovadas em 2026-11-21.
 - Os erros de texto da cena de família foram corrigidos na revisão de 2026-11-20
-  (seção 4.3) e a cena foi aprovada em 2026-11-21, entrando nos 13.
-- O holdout de validação ainda não foi materializado.
-- Nenhum treino foi executado.
+  (seção 4.3) e a cena foi aprovada em 2026-11-21.
+- O holdout de validação foi materializado em 2026-11-21 (seção 8.1).
+- O treino pequeno de validação (Word2Vec + bigrama) foi executado em
+  2026-11-21; nenhum treino definitivo da fase 6 foi feito.
 
 ### 8.1 Validação separada
 
 Reservar **10% das cenas** (parágrafos) para validação, sem treinar nelas. O
-split será determinístico, por `sha256` do texto normalizado, com seed fixa,
-estratificado por modo (`diálogo` / `narrativa`) e por arquivo. O holdout será
-gerado depois da limpeza, a partir de `acentuado/fase6/` e de
-`rascunho/fase6/churrasco_familia.txt`, e terá hash registrado no commit de
-limpeza. O holdout não será usado para ajustar o sampler nem para
-escolher hiperparâmetros.
+split é determinístico, por `sha256` do texto normalizado, com seed fixa,
+estratificado por modo (`diálogo` / `narrativa`) e por arquivo. O holdout não
+será usado para ajustar o sampler nem para escolher hiperparâmetros.
+
+**Materializado em 2026-11-21** com a seed `natacha-fase6-holdout-v1`:
+
+- unidade: parágrafo (linha não vazia);
+- cota: 10% por arquivo, arredondamento half-up;
+- dentro do arquivo: alocação proporcional entre diálogo e narração, com no
+  mínimo 1 parágrafo por célula não vazia;
+- seleção: menores `sha256(seed + arquivo + texto normalizado)` de cada célula.
+
+| Conjunto | Parágrafos | Palavras | % palavras | sha256 |
+|---|---:|---:|---:|---|
+| treino | 1.416 | 35.775 | 90,13% | `754946e38fc75574736b8268c4af8fa316aaec4addbafb0e34a8437d0217e987` |
+| holdout | 158 | 3.917 | 9,87% | `adb86774dd7fc45966bef2860864fd1784bc5725f3489b5991f0288caddb1369` |
+| **Total** | **1.574** | **39.692** | **100%** | — |
+
+Composição do holdout: **92 parágrafos de diálogo e 66 de narração**; inclui 3
+parágrafos do `churrasco_familia` e 2 do `recusas_eticas_reeescrita`. Cotas por
+arquivo:
+
+| Arquivo | Diálogo | Narração | Total |
+|---|---:|---:|---:|
+| `almoco_domingo` | 0 | 5 | 5 |
+| `aniversario_primeiro_neoronio` | 0 | 3 | 3 |
+| `casa_e_rotina` | 12 | 5 | 17 |
+| `churrasco_familia` | 0 | 3 | 3 |
+| `corpus_original` | 1 | 4 | 5 |
+| `emocional_e_ciencia` | 22 | 9 | 31 |
+| `eventos_e_aprendizado` | 11 | 5 | 16 |
+| `festa_junina` | 5 | 2 | 7 |
+| `natal` | 4 | 2 | 6 |
+| `noite_da_leitura` | 7 | 4 | 11 |
+| `noite_de_musica` | 9 | 5 | 14 |
+| `recusas_eticas_reeescrita` | 0 | 2 | 2 |
+| `secao_pipoca` | 0 | 5 | 5 |
+| `trabalho_e_projetos` | 21 | 12 | 33 |
+| **Total** | **92** | **66** | **158** |
+
+Arquivos gerados em `dados/embeddings/holdout/fase6/`: `treino.txt`,
+`holdout.txt`, `selecao.tsv` (lista completa com arquivo, linha, modo, palavras,
+hash e split) e `resumo.txt`. Hash da lista:
+`1da742c2452d4ec1eafb527dfa26c110f40e92e367a656a8ec29738e2906444b`. O
+`treino.txt` é o texto plano; o sampler deve usar `selecao.tsv` para repor os
+pools por arquivo e por modo.
+
+**Validação do treino pequeno (2026-11-21):** bigrama add-1 com perplexidade
+**1.707,91** no holdout; Word2Vec (`d=64`, `epochs=5`) com **1.529 tokens** de
+vocabulário e **16,1% de OOV** no holdout. Script:
+`scripts/treino/validar_holdout_fase6.py`.
 
 ## 9. Próximo passo
 
-1. Separar o holdout de 10% por hash determinístico, com a lista gravada aqui.
-2. Reescrever as aberturas de `recusas_eticas` e decidir as 3 linhas de rotina
-   (seção 5), para tentar reincorporá-lo ao corpus.
-3. Rodar o primeiro treino pequeno para validar a voz, antes de fechar o sampler
-   50/50.
+1. Fechar o sampler 50/50 (reamostragem, sem descartar arquivos) e registrar a
+   seed e as proporções efetivas no script de treino.
+2. Rodar o treino definitivo da fase 6 sobre
+   `dados/embeddings/holdout/fase6/treino.txt`, validando no `holdout.txt`.
 
 O bloco TinyLlama foi decidido em 2026-11-21: aproveitar depois, no grupo de
 licenças (seção 6).
