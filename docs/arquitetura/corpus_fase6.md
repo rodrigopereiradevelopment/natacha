@@ -296,6 +296,19 @@ Qwen/TinyLlama da foto (linha 67) foram mantidos. Resultado: **34 linhas /
 3.552 palavras**, sha256
 `e3a19cf39b2d2da0b1e0ba93aa9d679a348d6aae643f22cbba1ecf7b23765017`.
 
+> **Nota de processo (2026-11-20):** a revisão acima foi **gravada e commitada
+> (`2ce4958`) antes da aprovação do diff**. O diff completo (bruto → revisado) e a
+> busca final de resíduos foram revisados **em 2026-11-20**, após o commit. O
+> histórico não foi reescrito. Verificação feita: `no` → `nó` ocorre 1 vez (sentido
+> de "nó de corda", linha 31); nenhuma preposição "no" foi alterada; nomes próprios
+> e grafia dos personagens preservados; resíduos (`manus`, `cursor`, `phi`,
+> `tataravo`, `pinca`, `cartorio`, `tambem`, `nao`, `imitacao`, `propos`,
+> `maquinas`, `avos`, `avo`) = 0. Ocorrências de `RAII`, `ELIZA`, `Qwen`,
+> `TinyLlama` e `Mistral` são formas corretas ou personagens legítimos da cena da
+> foto, não resíduos. A cena da foto (linha 67) é a única com sobrinhos LLM e ainda
+> liga o churrasco ao bloco de licenças — ponto registrado para a leitura de
+> conteúdo.
+
 A separação foi feita por **extração de intervalos de linhas** com um script
 descartável em `/tmp`, lendo `limpo/fase6/churrasco_familia.txt`. Como o resultado
 não foi versionado, a receita é: recorte as linhas brutas indicadas acima do
