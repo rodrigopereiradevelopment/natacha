@@ -314,14 +314,18 @@ Qwen/TinyLlama da foto (linha 67) foram mantidos. Resultado: **34 linhas /
 - Linha 67 revisada: removido TinyLlama (cena da foto passa a ter Qwen, Mistral, Grok, GPT e Gemini).
 - Hash da versão revisada em `2ce4958`: `e3a19cf3...` (wc -w 3552)
 - Hash da versão com a linha 67 alterada: `03ee72f2...` (wc -w 3555)
-- Diff verificado: apenas linha 67 alterada.
+- Hash da versão com acentos, nomes e capitalização (2026-11-21): `4a0c0419...` (wc -w 3555; 34 linhas não vazias)
+- Diff da linha 67 verificado: apenas linha 67 alterada.
+- Revisão de 2026-11-21: 313 trocas aplicadas — 195 acentos, 52 nomes/siglas, 2 correções pontuais (`que dá para testar`, `parafusos à vista`), 3 `c++` → `C++` e 61 capitalizações de início de frase (inclui `Ninguém`). `fazer e deixar` foi mantido, como aprovado. `wc -w` e a contagem de linhas não vazias não mudaram.
 - Status: continua em REVISAR até leitura de conteúdo cena a cena (molde, interrupções do GPT, aberturas repetidas).
 - Pendente: TinyLlama da cena de foto vai para o bloco de licenças (`licencas_sobrinhos.txt`), a avaliar lá.
 
 **Reprodutibilidade:** `rascunho/fase6/` fica **fora do git** (não versionado).
-O hash `03ee72f2...` está registrado **apenas neste manifesto**; o arquivo em si
-não está no repositório. Quem precisar reproduzir a linha 67 depende desta nota
-e do diff acima, não do repositório.
+Os hashes `4a0c0419...` (versão atual, com acentos e capitalização) e
+`03ee72f2...` (versão anterior, só com a linha 67 alterada) estão registrados
+**apenas neste manifesto**; o arquivo em si não está no repositório. Quem
+precisar reproduzir a linha 67 depende desta nota e do diff acima, não do
+repositório.
 
 A separação foi feita por **extração de intervalos de linhas** com um script
 descartável em `/tmp`, lendo `limpo/fase6/churrasco_familia.txt`. Como o resultado
@@ -365,7 +369,7 @@ Hashes de controle:
 | `cenas_casa_rotina` | `dados/embeddings/limpo/fase6/cenas_casa_rotina.txt` | 230 | 4.155 | 81 | 47 `CENA` removidos; abertura `você` 20/81 (24,7%); narração com lore de hardware (`hd do porão`, `roteador`, etc.) | revisar |
 | `visitas_externas` | `dados/embeddings/original/cenas_cotidianas/visitas_externas` | 61 | 4.171 | 0 | 43/61 linhas começam com `Uma` (70,5%); 58 `processa/processou`; 17 `a casa`; template de lista | revisar |
 | `recusas_eticas` | `dados/embeddings/original/cenas_cotidianas/recusas_eticas.txt` | 25 | 1.657 | 0 | 17/25 linhas começam com `Um/ Uma` (68,0%); 13 linhas marcadas para reescrita (estimativa); 3 linhas de rotina a mover/descartar; risco de molde “Um convidado pediu... Natacha recusou...” | revisar |
-| `churrasco_familia` | `dados/embeddings/rascunho/fase6/churrasco_familia.txt` | 34 | 3.552 | 0 | erros de texto corrigidos e trecho do Qwen removido (revisão 2026-11-20); aguarda leitura completa da cena antes de voltar a aprovado | revisar |
+| `churrasco_familia` | `dados/embeddings/rascunho/fase6/churrasco_familia.txt` | 34 | 3.555 | 0 | acentos, nomes próprios e capitalização aplicados (2026-11-21); erros de texto corrigidos e trecho do Qwen removido (revisão 2026-11-20); aguarda leitura completa da cena antes de voltar a aprovado | revisar |
 
 `cenas_casa_rotina` tem fonte de 277 linhas / 4.497 palavras e 47 cabeçalhos
 `CENA`. Mesmo depois da limpeza, a abertura de fala dominante passou do limite e
