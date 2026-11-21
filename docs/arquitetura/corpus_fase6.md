@@ -309,6 +309,20 @@ Qwen/TinyLlama da foto (linha 67) foram mantidos. Resultado: **34 linhas /
 > liga o churrasco ao bloco de licenças — ponto registrado para a leitura de
 > conteúdo.
 
+**Nota (2026-11-20): churrasco_familia.txt (rascunho/fase6/)**
+
+- Linha 67 revisada: removido TinyLlama (cena da foto passa a ter Qwen, Mistral, Grok, GPT e Gemini).
+- Hash da versão revisada em `2ce4958`: `e3a19cf3...` (wc -w 3552)
+- Hash da versão com a linha 67 alterada: `03ee72f2...` (wc -w 3555)
+- Diff verificado: apenas linha 67 alterada.
+- Status: continua em REVISAR até leitura de conteúdo cena a cena (molde, interrupções do GPT, aberturas repetidas).
+- Pendente: TinyLlama da cena de foto vai para o bloco de licenças (`licencas_sobrinhos.txt`), a avaliar lá.
+
+**Reprodutibilidade:** `rascunho/fase6/` fica **fora do git** (não versionado).
+O hash `03ee72f2...` está registrado **apenas neste manifesto**; o arquivo em si
+não está no repositório. Quem precisar reproduzir a linha 67 depende desta nota
+e do diff acima, não do repositório.
+
 A separação foi feita por **extração de intervalos de linhas** com um script
 descartável em `/tmp`, lendo `limpo/fase6/churrasco_familia.txt`. Como o resultado
 não foi versionado, a receita é: recorte as linhas brutas indicadas acima do
