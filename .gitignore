@@ -158,3 +158,22 @@ src/rnn/backup/
 # Scripts de limpeza (opcional: se quiser versionar, remova esta linha)
 limpar_*.sh
 organizar_repo.sh
+
+# Binários e logs
+main_train
+main_train_debug
+main_train*
+typescript
+
+# Backups de código
+*.backup
+*.bak
+
+# Binários de teste
+tests/attention/test_attention_eigen
+
+# Dados e relatórios pesados (opcional, se quiser evitar commits acidentais)
+dados/embeddings/holdout/
+dados/embeddings/original/
+dados/embeddings/rascunho/
+dados/embeddings/relatorios/

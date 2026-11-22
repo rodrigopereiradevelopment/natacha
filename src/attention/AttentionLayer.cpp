@@ -239,3 +239,21 @@ void single_head_attention_backward(
     dQ = dS * K;                    // (seq_len x d_k)
     dK = dS.transpose() * Q;        // (d_k x seq_len)
 }
+
+/**
+ * Self-attention original: projeta o input em Q, K, V e aplica a
+ * single-head attention com máscara causal + softmax estável.
+ *
+ * Mantida para compatibilidade (declarada em AttentionLayer.hpp).
+ */
+MatrixXd self_attention(
+    const Eigen::MatrixXd& input,
+    const Eigen::MatrixXd& Wq,
+    const Eigen::MatrixXd& Wk,
+    const Eigen::MatrixXd& Wv
+) {
+    MatrixXd Q = input * Wq;
+    MatrixXd K = input * Wk;
+    MatrixXd V = input * Wv;
+    return single_head_attention(Q, K, V);
+}
