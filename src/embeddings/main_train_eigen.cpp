@@ -1,0 +1,661 @@
+/**
+ * main_train_eigen.cpp — Treino Transformer pequeno com ATENÇÃO 2D EM EIGEN.
+ *
+ * Integra attention_eigen::forward / backward (validada por 7 testes)
+ * no treinador de next-token prediction da Natacha.
+ *
+ * Compilação:
+ *   g++ -std=c++17 -O3 -I./src/embeddings -I./src/attention_eigen \
+ *       -I/usr/include/eigen3 \
+ *       src/embeddings/main_train_eigen.cpp \
+ *       src/attention_eigen/attention_eigen.cpp \
+ *       -o main_train_eigen -lpthread
+ *
+ * Uso:
+ *   ./main_train_eigen --treino dados/embeddings/treino_final.txt \
+ *       --vocab dados/embeddings/holdout/fase6/bpe/vocab.json \
+ *       --epochs 1 --batch 8 --lr 1e-3 --max-tokens 1000000
+ */
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <random>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include <chrono>
+
+#include <Eigen/Dense>
+#include "attention_eigen.hpp"
+#include "../embeddings/json.hpp"
+
+using Eigen::MatrixXd;
+using Eigen::VectorXd;
+
+using namespace attention_eigen;
+using json = nlohmann::json;
+
+// ============================================================================
+// Tokenizador BPE simples
+// ============================================================================
+
+struct BPETokenizer {
+    std::unordered_map<std::string, int> vocab;
+    std::unordered_map<int, std::string> id_to_token;
+    int vocab_size = 0;
+    int unk_id = 0, bos_id = 1, eos_id = 2, pad_id = 3;
+
+    bool load(const std::string& path) {
+        std::ifstream f(path);
+        if (!f) return false;
+        std::string c((std::istreambuf_iterator<char>(f)), {});
+        size_t pos = 0;
+        while (pos < c.size()) {
+            size_t ks = c.find('"', pos);
+            if (ks == std::string::npos) break;
+            size_t ke = c.find('"', ks + 1);
+            if (ke == std::string::npos) break;
+            std::string tok = c.substr(ks + 1, ke - ks - 1);
+            size_t colon = c.find(':', ke);
+            if (colon == std::string::npos) break;
+            size_t vs = colon + 1;
+            while (vs < c.size() && std::isspace(c[vs])) vs++;
+            size_t ve = vs;
+            while (ve < c.size() && (std::isdigit(c[ve]) || c[ve] == '-')) ve++;
+            int id = std::stoi(c.substr(vs, ve - vs));
+            vocab[tok] = id;
+            id_to_token[id] = tok;
+            vocab_size = std::max(vocab_size, id + 1);
+            pos = ve;
+        }
+        return !vocab.empty();
+    }
+
+    std::vector<int> encode(const std::string& text) const {
+        std::vector<int> t;
+        t.push_back(bos_id);
+        std::string w;
+        for (char c : text) {
+            if (std::isspace(c)) {
+                if (!w.empty()) {
+                    auto it = vocab.find(w);
+                    t.push_back(it != vocab.end() ? it->second : unk_id);
+                    w.clear();
+                }
+            } else {
+                w += c;
+            }
+        }
+        if (!w.empty()) {
+            auto it = vocab.find(w);
+            t.push_back(it != vocab.end() ? it->second : unk_id);
+        }
+        t.push_back(eos_id);
+        return t;
+    }
+
+    std::string decode(const std::vector<int>& ids) const {
+        std::string s;
+        for (int id : ids) {
+            if (id == bos_id || id == eos_id || id == pad_id) continue;
+            auto it = id_to_token.find(id);
+            if (it != id_to_token.end()) { s += it->second; s += " "; }
+        }
+        return s;
+    }
+};
+
+// ============================================================================
+// Math
+// ============================================================================
+
+inline float gelu(float x) {
+    return 0.5f * x * (1.0f + std::tanh(std::sqrt(2.0f / M_PI) *
+             (x + 0.044715f * x * x * x)));
+}
+
+inline float gelu_grad(float x) {
+    float ta = std::sqrt(2.0f / M_PI) * (x + 0.044715f * x * x * x);
+    float tv = std::tanh(ta);
+    return 0.5f * (1.0f + tv) +
+           0.5f * x * (1.0f - tv * tv) * std::sqrt(2.0f / M_PI) *
+           (1.0f + 3.0f * 0.044715f * x * x);
+}
+
+inline void softmax_row(VectorXd& v) {
+    double m = v.maxCoeff();
+    VectorXd e = (v.array() - m).exp();
+    v = e / e.sum();
+}
+
+inline double cross_entropy(const VectorXd& probs, int target) {
+    return -std::log(std::max(probs(target), 1e-9));
+}
+
+// ============================================================================
+// Linear layer (SGD)
+// ============================================================================
+
+struct Linear {
+    int in_f, out_f;
+    MatrixXd W, b;
+    MatrixXd dW, db;
+
+    Linear(int in_f_, int out_f_) : in_f(in_f_), out_f(out_f_) {
+        std::mt19937 rng(42);
+        double scale = std::sqrt(6.0 / (in_f + out_f));
+        std::uniform_real_distribution<double> dist(-scale, scale);
+        W = MatrixXd::NullaryExpr(out_f, in_f, [&]() { return dist(rng); });
+        b = VectorXd::Zero(out_f);
+        dW = MatrixXd::Zero(out_f, in_f);
+        db = VectorXd::Zero(out_f);
+    }
+
+    MatrixXd forward(const MatrixXd& X) const {
+        MatrixXd Y = X * W.transpose();
+        for (int i = 0; i < X.rows(); ++i)
+            Y.row(i) += b.transpose();
+        return Y;
+    }
+
+    VectorXd forward_vec(const VectorXd& x) const {
+        return W * x + b;
+    }
+
+    void backward(const MatrixXd& X, const MatrixXd& dY, MatrixXd& dX) {
+        dX = dY * W;
+        dW += dY.transpose() * X;
+        db += dY.colwise().sum().transpose();
+    }
+
+    void sgd_step(float lr) {
+        W -= lr * dW;
+        b -= lr * db;
+        dW.setZero();
+        db.setZero();
+    }
+};
+
+// ============================================================================
+// LayerNorm
+// ============================================================================
+
+struct LayerNorm {
+    int dim;
+    VectorXd g, beta;
+    VectorXd dg, dbeta;
+    MatrixXd cached_X;
+    VectorXd cached_mean;
+    VectorXd cached_inv_std;
+
+    LayerNorm(int d) : dim(d) {
+        g = VectorXd::Ones(d);
+        beta = VectorXd::Zero(d);
+        dg = VectorXd::Zero(d);
+        dbeta = VectorXd::Zero(d);
+    }
+
+    MatrixXd forward(const MatrixXd& X) {
+        cached_X = X;
+        int n = X.rows();
+        cached_mean = X.rowwise().mean();
+        cached_inv_std.resize(n);
+        MatrixXd Y(n, dim);
+        for (int i = 0; i < n; ++i) {
+            VectorXd c = X.row(i).transpose();
+            c.array() -= cached_mean(i);
+            double var = c.squaredNorm() / dim;
+            double is = 1.0 / std::sqrt(var + 1e-5);
+            cached_inv_std(i) = is;
+            VectorXd c_scaled = c * is;
+            Y.row(i) = c_scaled.cwiseProduct(g).transpose() + beta.transpose();
+        }
+        return Y;
+    }
+
+    void backward(const MatrixXd& dY, MatrixXd& dX) {
+        int n = dY.rows();
+        dX.resize(n, dim);
+        dg.setZero();
+        dbeta.setZero();
+        for (int i = 0; i < n; ++i) {
+            VectorXd c = cached_X.row(i).transpose();
+            c.array() -= cached_mean(i);
+            double is = cached_inv_std(i);
+            VectorXd xh = c * is;
+            // dY.row(i) é row [1,dim]; converte para coluna [dim,1]
+            VectorXd dyi = dY.row(i).transpose();
+            dg += dyi.cwiseProduct(xh);
+            dbeta += dyi;
+            VectorXd dy = dyi.cwiseProduct(g);
+            double sdy = dy.sum();
+            double sdyx = dy.dot(xh);
+            VectorXd ones_dim = VectorXd::Ones(dim);
+            dX.row(i) = (dy - ones_dim * (sdy / dim) - xh * (sdyx / dim)) * is;
+        }
+    }
+
+    void sgd_step(float lr) {
+        g -= lr * dg;
+        beta -= lr * dbeta;
+        dg.setZero();
+        dbeta.setZero();
+    }
+};
+
+// ============================================================================
+// Bloco Transformer com atenção Eigen
+// ============================================================================
+
+struct Block {
+    int dim, ff_dim;
+    Linear q_proj, k_proj, v_proj, out_proj;
+    Linear fc1, fc2;
+    LayerNorm ln1, ln2;
+
+    // caches para backward
+    MatrixXd cached_X, cached_ln1_out, cached_attn_out, cached_residual1;
+    MatrixXd cached_ln2_out, cached_hidden, cached_ff_out;
+    Cache attn_cache;
+
+    Block(int d, int ff) : dim(d), ff_dim(ff),
+        q_proj(d, d), k_proj(d, d), v_proj(d, d), out_proj(d, d),
+        fc1(d, ff), fc2(ff, d), ln1(d), ln2(d) {}
+
+    MatrixXd forward(const MatrixXd& X) {
+        cached_X = X;
+        MatrixXd ln1o = ln1.forward(X);
+        cached_ln1_out = ln1o;
+        MatrixXd attn = attention_eigen::forward(ln1o, q_proj.W, k_proj.W, v_proj.W, attn_cache);
+        cached_attn_out = attn;
+        attn = out_proj.forward(attn);
+        MatrixXd res1 = X + attn;
+        cached_residual1 = res1;
+        MatrixXd ln2o = ln2.forward(res1);
+        cached_ln2_out = ln2o;
+        MatrixXd hid = fc1.forward(ln2o);
+        for (int i = 0; i < hid.rows(); ++i)
+            for (int j = 0; j < hid.cols(); ++j)
+                hid(i, j) = gelu(hid(i, j));
+        cached_hidden = hid;
+        MatrixXd ff = fc2.forward(hid);
+        cached_ff_out = ff;
+        return res1 + ff;
+    }
+
+    void backward(const MatrixXd& dOut) {
+        int n = dOut.rows();
+        // dOut = res1 + ff_out => d_res1 += dOut, d_ff_out = dOut
+        MatrixXd d_res1 = dOut;
+        MatrixXd d_ff_out = dOut;
+
+        // --- fc2 backward: fc2(hidden) = ff_out [seq, dim] ---
+        // d_hidden = d_ff_out * fc2.W  [seq, dim] * [dim, ff_dim] = [seq, ff_dim]
+        MatrixXd d_hidden;
+        fc2.backward(cached_hidden, d_ff_out, d_hidden);
+        // gelu backward (elemento a elemento)
+        for (int i = 0; i < d_hidden.rows(); ++i)
+            for (int j = 0; j < d_hidden.cols(); ++j)
+                d_hidden(i, j) *= gelu_grad(cached_hidden(i, j));
+
+        // --- fc1 backward: fc1(ln2o) = hidden [seq, ff_dim] ---
+        // d_ln2o = d_hidden * fc1.W  [seq, ff_dim] * [ff_dim, dim] = [seq, dim]
+        MatrixXd d_ln2o;
+        fc1.backward(cached_ln2_out, d_hidden, d_ln2o);
+
+        // --- ln2 backward ---
+        MatrixXd d_res1b;
+        ln2.backward(d_ln2o, d_res1b);
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < dim; ++j)
+                d_res1(i, j) += d_res1b(i, j);
+
+        // --- attention backward ---
+        MatrixXd d_attn = d_res1;
+        MatrixXd dWq(dim, dim), dWk(dim, dim), dWv(dim, dim);
+        attention_eigen::backward(d_attn, attn_cache, dWq, dWk, dWv);
+
+        // dL/dln1_out = dQ*Wq^T + dK*Wk^T + dV*Wv^T
+        MatrixXd dQ, dK, dV;
+        attention_eigen::single_head_attention_backward(
+            attn_cache.Q, attn_cache.K, attn_cache.V,
+            attn_cache.A, d_attn, dQ, dK, dV);
+        MatrixXd d_ln1o = dQ * q_proj.W.transpose()
+                        + dK * k_proj.W.transpose()
+                        + dV * v_proj.W.transpose();
+
+        // acumula gradientes dos pesos de atenção
+        q_proj.dW += dWq;
+        k_proj.dW += dWk;
+        v_proj.dW += dWv;
+        // out_proj: dW_out = d_attn^T * attn_out_forward
+        MatrixXd attn_out_fwd = attn_cache.A * attn_cache.V;
+        MatrixXd dWout = d_attn.transpose() * attn_out_fwd;
+        out_proj.dW += dWout;
+        out_proj.db += d_attn.colwise().sum().transpose();
+
+        // --- ln1 backward ---
+        MatrixXd d_X;
+        ln1.backward(d_ln1o, d_X);
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < dim; ++j)
+                d_X(i, j) += d_res1(i, j);
+
+        grad_X = d_X;
+    }
+
+    MatrixXd grad_X;
+
+    void sgd_step(float lr) {
+        q_proj.sgd_step(lr);
+        k_proj.sgd_step(lr);
+        v_proj.sgd_step(lr);
+        out_proj.sgd_step(lr);
+        fc1.sgd_step(lr);
+        fc2.sgd_step(lr);
+        ln1.sgd_step(lr);
+        ln2.sgd_step(lr);
+    }
+};
+
+// ============================================================================
+// Modelo
+// ============================================================================
+
+struct Model {
+    int vocab, dim, layers, max_seq;
+    MatrixXd emb, pos_emb;
+    MatrixXd d_emb, d_pos;
+    std::vector<Block> blocks;
+    LayerNorm final_ln;
+    Linear lm_head;
+
+    Model(int v, int d, int L, int ms)
+        : vocab(v), dim(d), layers(L), max_seq(ms),
+          final_ln(d), lm_head(d, v) {
+        std::mt19937 rng(42);
+        std::normal_distribution<double> dist(0.0, 0.02);
+        emb = MatrixXd::NullaryExpr(v, d, [&]() { return dist(rng); });
+        pos_emb = MatrixXd::NullaryExpr(ms, d, [&]() { return dist(rng); });
+        d_emb = MatrixXd::Zero(v, d);
+        d_pos = MatrixXd::Zero(ms, d);
+        for (int i = 0; i < L; ++i) blocks.emplace_back(d, 1024);
+    }
+
+    std::vector<VectorXd> forward_sequence(const std::vector<int>& ids) {
+        int s = ids.size();
+        MatrixXd X(s, dim);
+        for (int i = 0; i < s; ++i) {
+            int tok = (ids[i] < 0 || ids[i] >= vocab) ? 0 : ids[i];
+            X.row(i) = emb.row(tok) + pos_emb.row(i);
+        }
+        MatrixXd h = X;
+        for (auto& blk : blocks) h = blk.forward(h);
+        h = final_ln.forward(h);
+        MatrixXd logits = lm_head.forward(h);
+        std::vector<VectorXd> out;
+        for (int i = 0; i < s - 1; ++i) out.push_back(logits.row(i).transpose());
+        return out;
+    }
+
+    void backward_sequence(const std::vector<int>& ids,
+                           const std::vector<VectorXd>& grad_logits) {
+        int s = ids.size();
+        MatrixXd X(s, dim);
+        for (int i = 0; i < s; ++i) {
+            int tok = (ids[i] < 0 || ids[i] >= vocab) ? 0 : ids[i];
+            X.row(i) = emb.row(tok) + pos_emb.row(i);
+        }
+        MatrixXd d_h(s, dim);
+        d_h.setZero();
+        for (int i = 0; i < s - 1; ++i)
+            d_h.row(i) += grad_logits[i].transpose() * lm_head.W;
+        MatrixXd d_hln;
+        final_ln.backward(d_h, d_hln);
+        MatrixXd d_prev = d_hln;
+        for (int l = layers - 1; l >= 0; --l) {
+            blocks[l].backward(d_prev);
+            d_prev = blocks[l].grad_X;
+        }
+        d_emb.setZero();
+        d_pos.setZero();
+        for (int i = 0; i < s; ++i) {
+            int tok = (ids[i] < 0 || ids[i] >= vocab) ? 0 : ids[i];
+            d_emb.row(tok) += d_prev.row(i);
+            d_pos.row(i) += d_prev.row(i);
+        }
+    }
+
+    double compute_loss_and_backward(const std::vector<int>& ids) {
+        int s = ids.size();
+        if (s < 2) return 0.0;
+        auto logits = forward_sequence(ids);
+        double loss = 0.0;
+        std::vector<VectorXd> grads(s - 1, VectorXd(vocab));
+        for (int i = 0; i < s - 1; ++i) {
+            VectorXd lg = logits[i];
+            double mx = lg.maxCoeff();
+            VectorXd e = (lg.array() - mx).exp();
+            double sm = e.sum();
+            VectorXd p = e / sm;
+            int tgt = (ids[i + 1] < 0 || ids[i + 1] >= vocab) ? 0 : ids[i + 1];
+            loss += cross_entropy(p, tgt);
+            VectorXd g = p;
+            g(tgt) -= 1.0;
+            grads[i] = g;
+        }
+        backward_sequence(ids, grads);
+        return loss / (s - 1);
+    }
+
+    void sgd_step(float lr) {
+        emb -= lr * d_emb;
+        pos_emb -= lr * d_pos;
+        d_emb.setZero();
+        d_pos.setZero();
+        lm_head.sgd_step(lr);
+        final_ln.sgd_step(lr);
+        for (auto& b : blocks) b.sgd_step(lr);
+    }
+
+    std::vector<int> generate(const std::vector<int>& prompt, int max_new,
+                              float temp = 0.8f) {
+        std::vector<int> gen = prompt;
+        std::mt19937 rng(42);
+        for (int st = 0; st < max_new; ++st) {
+            auto rows = forward_sequence(gen);
+            if (rows.empty()) break;
+            VectorXd lg = rows.back();
+            lg /= temp;
+            VectorXd e = (lg.array() - lg.maxCoeff()).exp();
+            VectorXd p = e / e.sum();
+            std::discrete_distribution<int> dist(p.data(), p.data() + p.size());
+            int nx = dist(rng);
+            if (nx == 2) break;
+            gen.push_back(nx);
+        }
+        return gen;
+    }
+
+    // ========================================================================
+    // Salvamento de pesos (state_dict binario) para o chat_cli
+    // ========================================================================
+    void save_pesos(const std::string& caminho) const {
+        std::ofstream out(caminho, std::ios::binary);
+        if (!out) {
+            std::cerr << "ERRO: nao conseguiu abrir " << caminho << " para escrita." << std::endl;
+            return;
+        }
+
+        auto write_mat = [&](const MatrixXd& m) {
+            int32_t rows = m.rows(), cols = m.cols();
+            out.write(reinterpret_cast<const char*>(&rows), sizeof(rows));
+            out.write(reinterpret_cast<const char*>(&cols), sizeof(cols));
+            out.write(reinterpret_cast<const char*>(m.data()), rows * cols * sizeof(double));
+        };
+        auto write_vec = [&](const VectorXd& v) {
+            int32_t n = v.size();
+            out.write(reinterpret_cast<const char*>(&n), sizeof(n));      // rows
+            int32_t one = 1;
+            out.write(reinterpret_cast<const char*>(&one), sizeof(one)); // cols = 1
+            out.write(reinterpret_cast<const char*>(v.data()), n * sizeof(double));
+        };
+
+        int32_t magic = 0x4E415443; // "NATC"
+        out.write(reinterpret_cast<const char*>(&magic), sizeof(magic));
+        int32_t version = 1;
+        out.write(reinterpret_cast<const char*>(&version), sizeof(version));
+
+        int32_t vs = vocab, d = dim, L = layers, ms = max_seq;
+        out.write(reinterpret_cast<const char*>(&vs), sizeof(vs));
+        out.write(reinterpret_cast<const char*>(&d), sizeof(d));
+        out.write(reinterpret_cast<const char*>(&L), sizeof(L));
+        out.write(reinterpret_cast<const char*>(&ms), sizeof(ms));
+
+        write_mat(emb);
+        write_mat(pos_emb);
+
+        // Final LayerNorm
+        write_vec(final_ln.g);
+        write_vec(final_ln.beta);
+
+        // LM head
+        write_mat(lm_head.W);
+        write_vec(lm_head.b);
+
+        // Blocos
+        for (int l = 0; l < layers; ++l) {
+            const auto& blk = blocks[l];
+            int32_t blk_dim = dim, blk_ff = blk.ff_dim;
+            out.write(reinterpret_cast<const char*>(&blk_dim), sizeof(blk_dim));
+            out.write(reinterpret_cast<const char*>(&blk_ff), sizeof(blk_ff));
+            write_mat(blk.q_proj.W); write_vec(blk.q_proj.b);
+            write_mat(blk.k_proj.W); write_vec(blk.k_proj.b);
+            write_mat(blk.v_proj.W); write_vec(blk.v_proj.b);
+            write_mat(blk.out_proj.W); write_vec(blk.out_proj.b);
+            write_mat(blk.fc1.W); write_vec(blk.fc1.b);
+            write_mat(blk.fc2.W); write_vec(blk.fc2.b);
+            write_vec(blk.ln1.g); write_vec(blk.ln1.beta);
+            write_vec(blk.ln2.g); write_vec(blk.ln2.beta);
+        }
+
+        out.close();
+        std::cout << "Pesos salvos (binario) em: " << caminho << std::endl;
+
+        // Salvar config.json para o chat saber as dimensoes antes de ler o binario
+        std::string config_path = caminho + ".json";
+        std::ofstream cfg(config_path);
+        if (cfg) {
+            cfg << std::setw(2) << json{
+                {"vocab_size", vocab},
+                {"dim", dim},
+                {"layers", layers},
+                {"max_seq", max_seq}
+            } << std::endl;
+            std::cout << "Config salvo em: " << config_path << std::endl;
+        }
+    }
+};
+
+// ============================================================================
+// Data
+// ============================================================================
+
+std::vector<std::vector<int>> load_data(const std::string& path,
+                                        BPETokenizer& tk, int max_seq) {
+    std::vector<std::vector<int>> seqs;
+    std::ifstream f(path);
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.empty()) continue;
+        auto ids = tk.encode(line);
+        if ((int)ids.size() > max_seq) ids.resize(max_seq);
+        if ((int)ids.size() > 2) seqs.push_back(ids);
+    }
+    return seqs;
+}
+
+// ============================================================================
+// Main
+// ============================================================================
+
+int main(int argc, char** argv) {
+    std::string treino = "dados/embeddings/treino_final.txt";
+    std::string vocab = "dados/embeddings/holdout/fase6/bpe/vocab.json";
+    int epochs = 1, batch = 8, max_seq = 128;
+    long max_tokens = 1000000;
+    float lr = 1e-3f;
+    std::string save_pesos_path;
+
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--treino" && i + 1 < argc) treino = argv[++i];
+        else if (a == "--vocab" && i + 1 < argc) vocab = argv[++i];
+        else if (a == "--epochs" && i + 1 < argc) epochs = std::stoi(argv[++i]);
+        else if (a == "--batch" && i + 1 < argc) batch = std::stoi(argv[++i]);
+        else if (a == "--lr" && i + 1 < argc) lr = std::stof(argv[++i]);
+        else if (a == "--max-seq" && i + 1 < argc) max_seq = std::stoi(argv[++i]);
+        else if (a == "--max-tokens" && i + 1 < argc) max_tokens = std::stol(argv[++i]);
+        else if (a == "--save-pesos" && i + 1 < argc) save_pesos_path = argv[++i];
+    }
+
+    BPETokenizer tk;
+    if (!tk.load(vocab)) {
+        std::cerr << "Erro: não carregou vocab " << vocab << "\n";
+        return 1;
+    }
+    std::cout << "Vocab: " << tk.vocab_size << "\n";
+
+    auto data = load_data(treino, tk, max_seq);
+    std::cout << "Sequências: " << data.size() << "\n";
+
+    Model model(tk.vocab_size, 256, 4, 128);
+    std::cout << "Modelo: 4L/256d/4h, atenção EIGEN (2D validada)\n";
+
+    long gtok = 0;
+    int step = 0;
+    for (int ep = 1; ep <= epochs && gtok < max_tokens; ++ep) {
+        double eloss = 0;
+        int cnt = 0;
+        std::mt19937 rng(ep);
+        std::shuffle(data.begin(), data.end(), rng);
+        auto st = std::chrono::steady_clock::now();
+        for (size_t i = 0; i < data.size() && gtok < max_tokens; ++i) {
+            double loss = model.compute_loss_and_backward(data[i]);
+            eloss += loss;
+            cnt++;
+            gtok += data[i].size();
+            model.sgd_step(lr);
+            step++;
+            if (cnt % 2000 == 0)
+                std::cout << "  tok=" << gtok << " loss=" << std::setprecision(4)
+                          << eloss / cnt << "\n";
+        }
+        auto en = std::chrono::steady_clock::now();
+        double secs = std::chrono::duration<double>(en - st).count();
+        std::cout << "Epoch " << ep << " loss=" << std::setprecision(4)
+                  << (cnt ? eloss / cnt : 0.0)
+                  << " tok=" << gtok << " " << secs << "s\n";
+        if (gtok >= max_tokens) break;
+
+        std::vector<int> prompt = {tk.bos_id};
+        auto gen = model.generate(prompt, 30);
+        std::cout << "  Sample: " << tk.decode(gen) << "\n";
+    }
+
+    std::cout << "\n=== Geração ===\n";
+    for (const auto& p : {"Oi Natacha", "Como vai", "O que você acha"}) {
+        auto ids = tk.encode(p);
+        auto gen = model.generate(ids, 50);
+        std::cout << "> " << p << "\n" << tk.decode(gen) << "\n\n";
+    }
+
+    if (!save_pesos_path.empty()) {
+        model.save_pesos(save_pesos_path);
+    }
+
+    return 0;
+}
