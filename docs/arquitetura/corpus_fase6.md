@@ -455,6 +455,7 @@ voltando aos 13 aprovados (e, com `recusas_eticas`, aos 14 no mesmo dia).
 | `dados/embeddings/original/corpus_casa_expandida.txt` | 97 | 2.878 | Metáfora de hardware como narração; repete o mesmo problema do corpus histórico. |
 | `dados/embeddings/original/natacha_corpus_ponte.txt` | 2.587 | 54.657 | Reserva: mistura diálogo e narração e precisaria de filtro por linha antes de entrar; não entra nesta fase. |
 | `dados/embeddings/tecnico/corpus_tecnico.txt` | 118 | 2.297 | Texto declarativo técnico (C++, redes, sistemas), separado da persona; reservado para outra fase. |
+| `dados/embeddings/original/gigaverbo_fase6/gigaverbo_amostra.txt` | — | 10.000.111 | Amostra de língua geral do GigaVerbo (seed 42, filtro de forma 40-300 palavras). Multi-licença: monoHPLT=CC-BY-4.0, CrawlPT=ODC-BY-1.0, m-C4=ODC-BY-1.0, Bactrian-X=Apache-2.0, Wikipedia=CC-BY-SA-3.0, OSCAR-pt=CC-BY-4.0. Meta em `gigaverbo_amostra.meta.json` (hash `d372a4da...`). Reservado para expansão futura; não entra no treino da fase 6 atual. |
 | `dados/embeddings/rascunho/fase6/agente_manus.txt` | 5 | 494 | Bloco do Manus separado de `churrasco_familia`; é cena de **agente autônomo/permissões**, não persona. Reservado para o grupo de agente. |
 | `dados/embeddings/rascunho/fase6/codigo_cursor.txt` | 5 | 468 | Bloco do Cursor separado de `churrasco_familia`; é cena de **ferramenta de código**, não persona. Reservado para o grupo de código. |
 | `dados/embeddings/rascunho/fase6/licencas_sobrinhos.txt` | 5 | 423 | Bloco Phi/TinyLlama separado de `churrasco_familia`; é cena de **licenças/open source**, não persona. Decisão de 2026-11-21: **aproveitar depois**, no grupo de licenças; não descartar. |
@@ -564,3 +565,24 @@ vocabulário e **16,1% de OOV** no holdout. Script:
 
 O bloco TinyLlama foi decidido em 2026-11-21: aproveitar depois, no grupo de
 licenças (seção 6).
+
+## 10. GigaVerbo — amostra de língua geral (2026-11-21)
+
+Extraída uma amostra de **10.000.111 palavras** do dataset `TucanoBR/GigaVerbo`
+(seed 42, shuffle buffer 1.000), filtrada apenas por forma (40–300 palavras,
+sem URLs, listas numeradas, caixa alta excessiva). O texto original foi
+preservado sem alteração.
+
+| Item | Valor |
+|---|---|
+| Arquivo | `dados/embeddings/original/gigaverbo_fase6/gigaverbo_amostra.txt` |
+| Meta | `gigaverbo_amostra.meta.json` |
+| SHA256 | `d372a4dadef6ea7f494ed58beb9826e0f8a97fad6c9b08ea642f73bcd66516c4` |
+| Palavras | 10.000.111 |
+| Blocos | 65.567 |
+| Exemplos lidos | 230.737 |
+| Licença | multi: monoHPLT=CC-BY-4.0; CrawlPT=ODC-BY-1.0; m-C4=ODC-BY-1.0; Bactrian-X=Apache-2.0; Wikipedia=CC-BY-SA-3.0; OSCAR-pt=CC-BY-4.0 |
+
+A amostra **não entra no treino da fase 6 atual** (seção 6). Serve para validação
+do pipeline de extração e para expansão futura (50M+ palavras) se a etapa de
+10M passar na validação de perplexidade.
