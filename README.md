@@ -373,22 +373,76 @@ g++ -std=c++17 -O2 \
 
 ./natacha_engine_fase4
 
-### Chat de terminal — Fases 4/5
+### Chat e treino do Transformer (C++) — atenção Eigen
 
-O `natacha_chat` conversa no terminal usando a LSTM treinada (Fase 4) e, se os
-pesos não estiverem disponíveis, cai para o `TransformerBlock` em modo
-demonstração.
+O `chat_cli` conversa no terminal carregando os pesos binários gerados por
+`main_train_eigen` e executando o *forward* do Transformer com atenção 2D em
+Eigen — tudo em C++. Os dois programas são compilados diretamente com `g++` e
+não dependem do alvo `natacha_chat` do CMake.
+
+Pré-requisitos: Eigen3 em `/usr/include/eigen3` e compilador C++17.
+
+Treinar e salvar os pesos (ajuste `--max-tokens` conforme o corpus e o tempo
+disponível; o treino salva o binário e um `config.json` ao lado):
+
+> **Artefatos locais (não versionados):** o corpus
+> `dados/embeddings/treino_final.txt`, o vocabulário
+> `dados/embeddings/holdout/fase6/bpe/vocab.json` e seus arquivos de origem
+> (`dados/embeddings/limpo/`, `dados/embeddings/holdout/`) ficam fora do git por
+> serem grandes ou derivados. Num clone recém-feito eles não existem; para
+> reproduzir o comando abaixo, gere-os primeiro:
+>
+> ```bash
+> # corpus de treino (GigaVerbo limpo + Lore)
+> python3 scripts/treino/montar_treino_final.py \
+>     --gigaverbo dados/embeddings/limpo/gigaverbo_50M_limpo.txt \
+>     --lore-dir dados/embeddings/limpo/fase6 \
+>     --saida dados/embeddings/treino_final.txt \
+>     --max-gigaverbo-tokens 1000000
+>
+> # vocabulário BPE (8000 tokens)
+> python3 scripts/treino/train_bpe.py --vocab-size 8000
+> ```
+>
+> Os scripts acima também pressupõem os artefatos de `limpo/` e `holdout/fase6/`.
 
 ```bash
 cd ~/natacha
-cmake -B build -S .
-cmake --build build --target natacha_chat -j4
-./build/natacha_chat
+g++ -std=c++17 -O3 -I./src/embeddings -I./src/attention_eigen \
+    -I/usr/include/eigen3 \
+    src/embeddings/main_train_eigen.cpp \
+    src/attention_eigen/attention_eigen.cpp \
+    -o main_train_eigen -lpthread
+
+./main_train_eigen \
+    --treino dados/embeddings/treino_final.txt \
+    --vocab dados/embeddings/holdout/fase6/bpe/vocab.json \
+    --epochs 1 --batch 32 --lr 3e-4 --max-tokens 100000 \
+    --save-pesos dados/embeddings/output_pesos.json
 ```
 
-Comandos dentro do chat: `sair`, `ajuda`, `limpar` (zera o contexto) e `debug`
-(mostra tempo e detalhes técnicos). Na primeira execução o `EmbeddingManager`
-grava um cache binário ao lado do JSON; as próximas abrem em ~0,1 s.
+Conversar (carrega `dados/embeddings/output_pesos.json` e o config gerado ao
+lado com o nome literal `dados/embeddings/output_pesos.json.json` — o código
+acrescenta `.json` ao caminho passado em `--save-pesos` —, além do vocabulário
+BPE):
+
+```bash
+cd ~/natacha
+g++ -std=c++17 -O3 -I./src/embeddings -I./src/attention_eigen \
+    -I/usr/include/eigen3 \
+    chat_cli.cpp src/attention_eigen/attention_eigen.cpp \
+    -o chat_cli -lpthread
+
+./chat_cli
+```
+
+Comandos dentro do chat: `sair`, `ajuda`, `limpar` (zera o contexto),
+`temperatura X` e `debug`.
+
+**Estado registrado (2026-11-22):** um treino de 100.000 tokens rodou de ponta a
+ponta, com a loss de treino caindo de 8,68 para 5,76. A geração ainda produz
+muitos tokens `<unk>` e não forma frases coerentes. É o registro do estado atual;
+nenhuma conclusão de qualidade é tirada daqui.
 
 Dica da casa: antes de compilar, confira git status. Antes de treinar, confira os caminhos. Antes de culpar o compilador, leia a mensagem de erro inteira. Sim, inteira. Eu também queria que fosse só apertar Enter.
 

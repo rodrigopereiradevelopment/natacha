@@ -551,10 +551,13 @@ hash e split) e `resumo.txt`. Hash da lista:
 `treino.txt` é o texto plano; o sampler deve usar `selecao.tsv` para repor os
 pools por arquivo e por modo.
 
-**Validação do treino pequeno (2026-11-21):** bigrama add-1 com perplexidade
-**1.707,91** no holdout; Word2Vec (`d=64`, `epochs=5`) com **1.529 tokens** de
-vocabulário e **16,1% de OOV** no holdout. Script:
-`scripts/treino/validar_holdout_fase6.py`.
+**Validação do treino pequeno (2026-11-21):** o número **1.707,91** é a
+perplexidade de um **bigrama add-1** avaliado no holdout pelo script
+`scripts/treino/validar_holdout_fase6.py` (Python, não o modelo C++). O mesmo
+script treina Word2Vec (`d=64`, `epochs=5`) com **1.529 tokens** de vocabulário e
+mede **16,1% de OOV** no holdout. Nenhum dos dois números descreve a perplexidade
+do Transformer em C++ (`main_train_eigen`), que ainda não tem avaliação de
+perplexidade no holdout.
 
 ## 9. Próximo passo
 
