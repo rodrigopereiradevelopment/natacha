@@ -569,12 +569,20 @@ std::vector<std::vector<int>> load_data(const std::string& path,
     std::vector<std::vector<int>> seqs;
     std::ifstream f(path);
     std::string line;
+    int64_t lidos = 0;
     while (std::getline(f, line)) {
         if (line.empty()) continue;
         auto ids = tk.encode(line);
         if ((int)ids.size() > max_seq) ids.resize(max_seq);
         if ((int)ids.size() > 2) seqs.push_back(ids);
+        lidos++;
+        if (lidos % 10000 == 0) {
+            std::cout << "[carregando] " << lidos << " sequencias lidas, "
+                      << seqs.size() << " validas" << std::endl;
+        }
     }
+    std::cout << "[carregando] Concluido: " << seqs.size()
+              << " sequencias validas de " << lidos << " linhas" << std::endl;
     return seqs;
 }
 
@@ -630,7 +638,7 @@ int main(int argc, char** argv) {
             gtok += data[i].size();
             model.sgd_step(lr);
             step++;
-            if (cnt % 2000 == 0)
+            if (cnt % 100 == 0)
                 std::cout << "  tok=" << gtok << " loss=" << std::setprecision(4)
                           << eloss / cnt << "\n";
         }
