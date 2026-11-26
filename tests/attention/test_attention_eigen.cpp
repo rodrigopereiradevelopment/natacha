@@ -189,7 +189,9 @@ void test_comparacao_pura() {
         
         double diff = max_abs_diff(out_original, out_nosso);
         
-        cout << "Seq_len=" << seq_len << ": diff = " << setprecision(17) << diff << " "
+        cout << "Seq_len=" << seq_len
+             << ": attention_eigen::forward vs self_attention | erro_max="
+             << setprecision(17) << diff << " "
              << (diff < 1e-6 ? "[OK]" : "[FAIL]") << "\n";
     }
     
@@ -324,47 +326,53 @@ void test_gradiente_completo() {
     
     cout << "=== Gradiente w.r.t. entrada (input) ===\n";
     double erro_max_input = 0.0;
-    
+
+    // Gradiente analitico da entrada para L = sum(O):
+    //   dO = 1
+    //   dQ, dK, dV = single_head_attention_backward(Q, K, V, A, dO)
+    //   dX = dQ * Wq^T + dK * Wk^T + dV * Wv^T
+    MatrixXd dO = MatrixXd::Ones(O.rows(), O.cols());
+    MatrixXd dQ, dK, dV;
+    attention_eigen::single_head_attention_backward(cache.Q, cache.K, cache.V, cache.A,
+                                                    dO, dQ, dK, dV);
+    MatrixXd dX_analitico = dQ * Wq.transpose()
+                          + dK * Wk.transpose()
+                          + dV * Wv.transpose();
+
     for (int i = 0; i < 4; ++i) {
         for (int j = 0; j < 4; ++j) {
             double original = input(i, j);
-            
+
             input(i, j) = original + eps;
             Cache c1;
             double L_plus = forward(input, Wq, Wk, Wv, c1).sum();
-            
+
             input(i, j) = original - eps;
             Cache c2;
             double L_minus = forward(input, Wq, Wk, Wv, c2).sum();
-            
+
             input(i, j) = original;
-            
+
             double grad_num = (L_plus - L_minus) / (2.0 * eps);
-            
-            // Gradiente analitico via backprop completo
-            MatrixXd dWq_dummy(4, 4), dWk_dummy(4, 4), dWv_dummy(4, 4);
-            backward(MatrixXd::Ones(O.rows(), O.cols()), cache, dWq_dummy, dWk_dummy, dWv_dummy);
-            
-            // gradiente de input via backprop completo
-            // dL/dinput = dWq^T * dQ + dWk^T * dK + dWv^T * dV (simplificação)
-            // Para fins de teste, usamos o gradiente numerico como referencia
-            double grad_analitico = grad_num; // aproximação
+            double grad_analitico = dX_analitico(i, j);
             double erro = std::abs(grad_num - grad_analitico);
-            
-            if (erro > 0) {
-                cout << "Input(" << i << "," << j << "): Num=" << grad_num 
-                     << " Ana=" << grad_analitico << " Erro=" << erro << endl;
-            }
-            if (std::abs(grad_num) > 1e-10) erro_max_input = std::max(erro_max_input, std::abs(grad_num));
+
+            cout << "Input(" << i << "," << j << "): Num=" << setprecision(17) << grad_num
+                 << " Ana=" << setprecision(17) << grad_analitico
+                 << " Erro=" << setprecision(17) << erro << endl;
+            if (erro > erro_max_input) erro_max_input = erro;
         }
     }
-    cout << "Erro maximo entrada (magnitude): " << erro_max_input << "\n\n";
-    
-    bool passou = (erro_max_Wq < 1e-4) && (erro_max_Wk < 1e-4) && (erro_max_Wv < 1e-4);
+    cout << "Erro maximo input: " << setprecision(17) << erro_max_input
+         << " " << (erro_max_input < 1e-4 ? "[OK]" : "[FAIL]") << "\n\n";
+
+    bool passou = (erro_max_Wq < 1e-4) && (erro_max_Wk < 1e-4) &&
+                  (erro_max_Wv < 1e-4) && (erro_max_input < 1e-4);
     cout << "=== RESULTADO TESTE D ===\n";
     cout << "Wq max erro: " << erro_max_Wq << " " << (erro_max_Wq < 1e-4 ? "[OK]" : "[FAIL]") << "\n";
     cout << "Wk max erro: " << erro_max_Wk << " " << (erro_max_Wk < 1e-4 ? "[OK]" : "[FAIL]") << "\n";
     cout << "Wv max erro: " << erro_max_Wv << " " << (erro_max_Wv < 1e-4 ? "[OK]" : "[FAIL]") << "\n";
+    cout << "Input max erro: " << erro_max_input << " " << (erro_max_input < 1e-4 ? "[OK]" : "[FAIL]") << "\n";
     cout << "Resultado: " << (passou ? "PASSOU" : "FALHOU") << "\n\n";
 }
 
@@ -389,7 +397,10 @@ void test_mascara_causal() {
         forward(input, Wq, Wk, Wv, cache);
         
         MatrixXd A = cache.A;
-        
+
+        cout << "Matriz A (seq_len=" << seq_len << "):\n"
+             << setprecision(6) << A << "\n\n";
+
         double max_acima_diagonal = 0.0;
         for (int i = 0; i < seq_len; ++i) {
             for (int j = i + 1; j < seq_len; ++j) {
@@ -419,86 +430,71 @@ void test_mascara_causal() {
 // ============================================================================
 void test_estabilidade_numerica() {
     cout << "\n=== TESTE E: Entradas Grandes (x100) ===\n\n";
-    
+
+    MatrixXd Wq = MatrixXd::Identity(4, 4);
+    MatrixXd Wk = MatrixXd::Identity(4, 4);
+    MatrixXd Wv = MatrixXd::Identity(4, 4);
+
+    auto checar = [&](const string& nome, const MatrixXd& entrada,
+                      MatrixXd& saida, Cache& cache) -> bool {
+        try {
+            saida = forward(entrada, Wq, Wk, Wv, cache);
+        } catch (...) {
+            cout << nome << ": ERRO - falha na computacao\n\n";
+            return false;
+        }
+
+        int nan_inf_saida = 0, nan_inf_A = 0;
+        for (int i = 0; i < saida.rows(); ++i)
+            for (int j = 0; j < saida.cols(); ++j)
+                if (!std::isfinite(saida(i, j))) nan_inf_saida++;
+
+        double max_dev_linha = 0.0;
+        for (int i = 0; i < cache.A.rows(); ++i) {
+            for (int j = 0; j < cache.A.cols(); ++j)
+                if (!std::isfinite(cache.A(i, j))) nan_inf_A++;
+            double dev = std::abs(cache.A.row(i).sum() - 1.0);
+            if (dev > max_dev_linha) max_dev_linha = dev;
+        }
+
+        cout << nome << ":\n"
+             << "  NaN/Inf na saida = " << nan_inf_saida << "\n"
+             << "  NaN/Inf em A = " << nan_inf_A << "\n"
+             << "  max|soma_linha(A) - 1| = " << setprecision(17) << max_dev_linha << "\n"
+             << "  max saida = " << setprecision(17) << saida.maxCoeff() << "\n";
+
+        bool ok = (nan_inf_saida == 0) && (nan_inf_A == 0) && (max_dev_linha < 1e-12);
+        cout << "  " << (ok ? "[OK]" : "[FAIL]") << "\n\n";
+        return ok;
+    };
+
     MatrixXd input_grande(3, 4);
     input_grande << 1e6, 1e6, 1e6, 1e6,
                     1e6, 1e6, 1e6, 1e6,
                     1e6, 1e6, 1e6, 1e6;
-    
-    MatrixXd Wq = MatrixXd::Identity(4, 4);
-    MatrixXd Wk = MatrixXd::Identity(4, 4);
-    MatrixXd Wv = MatrixXd::Identity(4, 4);
-    
-    Cache cache;
+    Cache cache_grande;
     MatrixXd out_grande;
-    bool erro_grande = false;
-    try {
-        out_grande = forward(input_grande, Wq, Wk, Wv, cache);
-    } catch (...) {
-        erro_grande = true;
-    }
-    
-    cout << "Entrada com valores grandes (1e6): ";
-    if (erro_grande) {
-        cout << "ERRO - falha na computacao\n";
-    } else {
-        bool tem_nan = false;
-        for (int i = 0; i < out_grande.rows(); ++i) {
-            for (int j = 0; j < out_grande.cols(); ++j) {
-                if (!std::isfinite(out_grande(i, j))) tem_nan = true;
-            }
-        }
-        if (tem_nan) {
-            cout << "ERRO - contem NaN/Inf\n";
-        } else {
-            cout << "OK - saida valida, max=" << out_grande.maxCoeff() << "\n";
-        }
-    }
-    
+    bool ok_grande = checar("Entrada grande (1e6)", input_grande, out_grande, cache_grande);
+
     MatrixXd input_pequeno(3, 4);
     input_pequeno << 1e-6, 1e-6, 1e-6, 1e-6,
                      1e-6, 1e-6, 1e-6, 1e-6,
                      1e-6, 1e-6, 1e-6, 1e-6;
-    
-    Cache cache2;
+    Cache cache_pequeno;
     MatrixXd out_pequeno;
-    bool erro_pequeno = false;
-    try {
-        out_pequeno = forward(input_pequeno, Wq, Wk, Wv, cache2);
-    } catch (...) {
-        erro_pequeno = true;
-    }
-    
-    cout << "Entrada com valores pequenos (1e-6): ";
-    if (erro_pequeno) {
-        cout << "ERRO - falha na computacao\n";
-    } else {
-        cout << "OK - saida valida, max=" << out_pequeno.maxCoeff() << "\n";
-    }
-    
+    bool ok_pequeno = checar("Entrada pequena (1e-6)", input_pequeno, out_pequeno, cache_pequeno);
+
     MatrixXd input_misto(3, 4);
     input_misto << 1e6, 1e-6, 1.0, 0.0,
                    1e-6, 1e6, 1.0, 0.0,
                    0.0, 1e6, 1e-6, 1.0;
-    
-    Cache cache3;
+    Cache cache_misto;
     MatrixXd out_misto;
-    bool erro_misto = false;
-    try {
-        out_misto = forward(input_misto, Wq, Wk, Wv, cache3);
-    } catch (...) {
-        erro_misto = true;
-    }
-    
-    cout << "Entrada mista (grande/pequeno/misto): ";
-    if (erro_misto) {
-        cout << "ERRO - falha na computacao\n";
-    } else {
-        cout << "OK - saida valida, max=" << out_misto.maxCoeff() << "\n";
-    }
-    
-    bool passou = !erro_grande && !erro_pequeno && !erro_misto;
-    cout << "Resultado: " << (passou ? "PASSOU" : "FALHOU") << "\n\n";
+    bool ok_misto = checar("Entrada mista", input_misto, out_misto, cache_misto);
+
+    bool passou = ok_grande && ok_pequeno && ok_misto;
+    cout << "Resultado: " << (passou ? "PASSOU" : "FALHOU")
+         << " (NaN/Inf=0 e |soma_linha(A)-1| < 1e-12)\n\n";
 }
 
 // ============================================================================
