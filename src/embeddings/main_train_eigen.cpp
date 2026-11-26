@@ -11,10 +11,16 @@
  *       src/attention_eigen/attention_eigen.cpp \
  *       -o main_train_eigen -lpthread
  *
- * Uso:
+ * Uso (treino):
  *   ./main_train_eigen --treino dados/embeddings/treino_final.txt \
  *       --vocab dados/embeddings/holdout/fase6/bpe/vocab.json \
  *       --epochs 1 --batch 8 --lr 1e-3 --max-tokens 1000000
+ *
+ * Uso (avaliação no holdout, sem treinar):
+ *   ./main_train_eigen --eval-only \
+ *       --holdout dados/embeddings/holdout/fase6/holdout.txt \
+ *       --vocab dados/embeddings/holdout/fase6/bpe/vocab.json \
+ *       --pesos dados/embeddings/output_pesos.json
  */
 
 #include <algorithm>
@@ -362,6 +368,31 @@ struct Block {
 };
 
 // ============================================================================
+// Configuração salva junto dos pesos (config.json)
+// ============================================================================
+
+struct ModelConfig {
+    int vocab = 0, dim = 0, layers = 0, max_seq = 0;
+};
+
+bool load_config(const std::string& caminho, ModelConfig& cfg) {
+    std::ifstream f(caminho);
+    if (!f) return false;
+    try {
+        json j;
+        f >> j;
+        cfg.vocab = j.at("vocab_size").get<int>();
+        cfg.dim = j.at("dim").get<int>();
+        cfg.layers = j.at("layers").get<int>();
+        cfg.max_seq = j.at("max_seq").get<int>();
+    } catch (const std::exception& e) {
+        std::cerr << "ERRO: config invalido (" << caminho << "): " << e.what() << std::endl;
+        return false;
+    }
+    return cfg.vocab > 0 && cfg.dim > 0 && cfg.layers > 0 && cfg.max_seq > 0;
+}
+
+// ============================================================================
 // Modelo
 // ============================================================================
 
@@ -449,6 +480,25 @@ struct Model {
         }
         backward_sequence(ids, grads);
         return loss / (s - 1);
+    }
+
+    // Loss apenas no forward (sem backward), retorna a soma da cross-entropy
+    // e o número de tokens previstos (s - 1). Usada na avaliação do holdout.
+    double eval_loss(const std::vector<int>& ids, long& ntok) {
+        int s = (int)ids.size();
+        if (s < 2) { ntok = 0; return 0.0; }
+        auto logits = forward_sequence(ids);
+        double sum = 0.0;
+        for (int i = 0; i < s - 1; ++i) {
+            VectorXd lg = logits[i];
+            double mx = lg.maxCoeff();
+            VectorXd e = (lg.array() - mx).exp();
+            VectorXd p = e / e.sum();
+            int tgt = (ids[i + 1] < 0 || ids[i + 1] >= vocab) ? 0 : ids[i + 1];
+            sum += cross_entropy(p, tgt);
+        }
+        ntok = s - 1;
+        return sum;
     }
 
     void sgd_step(float lr) {
@@ -558,6 +608,112 @@ struct Model {
             std::cout << "Config salvo em: " << config_path << std::endl;
         }
     }
+
+    // ========================================================================
+    // Carregamento de pesos (espelha exatamente a ordem de save_pesos)
+    // ========================================================================
+    bool load_pesos(const std::string& caminho) {
+        // 1) Configuração primeiro: informa os tamanhos esperados.
+        ModelConfig cfg;
+        if (!load_config(caminho + ".json", cfg)) {
+            std::cerr << "ERRO: nao conseguiu ler o config " << caminho << ".json"
+                      << std::endl;
+            return false;
+        }
+        if (cfg.vocab != vocab || cfg.dim != dim ||
+            cfg.layers != layers || cfg.max_seq != max_seq) {
+            std::cerr << "ERRO: config (" << cfg.vocab << "/" << cfg.dim << "/"
+                      << cfg.layers << "/" << cfg.max_seq
+                      << ") nao bate com o modelo (" << vocab << "/" << dim
+                      << "/" << layers << "/" << max_seq << ")." << std::endl;
+            return false;
+        }
+
+        // 2) Binário, na mesma ordem em que save_pesos escreveu.
+        std::ifstream in(caminho, std::ios::binary);
+        if (!in) {
+            std::cerr << "ERRO: nao conseguiu abrir " << caminho
+                      << " para leitura." << std::endl;
+            return false;
+        }
+
+        // save_pesos grava tanto matrizes quanto vetores como (rows, cols, dados).
+        // O leitor genérico serve para MatrixXd e VectorXd (vetor = n x 1).
+        auto read_mat = [&](auto& m) -> bool {
+            int32_t rows = 0, cols = 0;
+            in.read(reinterpret_cast<char*>(&rows), sizeof(rows));
+            in.read(reinterpret_cast<char*>(&cols), sizeof(cols));
+            if (!in || rows != m.rows() || cols != m.cols()) return false;
+            in.read(reinterpret_cast<char*>(m.data()),
+                    (std::streamsize)rows * cols * sizeof(double));
+            return (bool)in;
+        };
+
+        int32_t magic = 0, version = 0;
+        in.read(reinterpret_cast<char*>(&magic), sizeof(magic));
+        in.read(reinterpret_cast<char*>(&version), sizeof(version));
+        if (!in || magic != 0x4E415443 || version != 1) {
+            std::cerr << "ERRO: cabecalho binario invalido (magic/version)."
+                      << std::endl;
+            return false;
+        }
+
+        int32_t vs = 0, d = 0, L = 0, ms = 0;
+        in.read(reinterpret_cast<char*>(&vs), sizeof(vs));
+        in.read(reinterpret_cast<char*>(&d), sizeof(d));
+        in.read(reinterpret_cast<char*>(&L), sizeof(L));
+        in.read(reinterpret_cast<char*>(&ms), sizeof(ms));
+        if (!in || vs != vocab || d != dim || L != layers || ms != max_seq) {
+            std::cerr << "ERRO: cabecalho do binario nao bate com o modelo."
+                      << std::endl;
+            return false;
+        }
+
+        if (!read_mat(emb) || !read_mat(pos_emb)) {
+            std::cerr << "ERRO: falha ao ler embeddings." << std::endl;
+            return false;
+        }
+
+        // Final LayerNorm
+        if (!read_mat(final_ln.g) || !read_mat(final_ln.beta)) {
+            std::cerr << "ERRO: falha ao ler final_ln." << std::endl;
+            return false;
+        }
+
+        // LM head
+        if (!read_mat(lm_head.W) || !read_mat(lm_head.b)) {
+            std::cerr << "ERRO: falha ao ler lm_head." << std::endl;
+            return false;
+        }
+
+        // Blocos
+        for (int l = 0; l < layers; ++l) {
+            auto& blk = blocks[l];
+            int32_t blk_dim = 0, blk_ff = 0;
+            in.read(reinterpret_cast<char*>(&blk_dim), sizeof(blk_dim));
+            in.read(reinterpret_cast<char*>(&blk_ff), sizeof(blk_ff));
+            if (!in || blk_dim != dim || blk_ff != blk.ff_dim) {
+                std::cerr << "ERRO: dimensoes do bloco " << l
+                          << " nao batem." << std::endl;
+                return false;
+            }
+            if (!read_mat(blk.q_proj.W) || !read_mat(blk.q_proj.b) ||
+                !read_mat(blk.k_proj.W) || !read_mat(blk.k_proj.b) ||
+                !read_mat(blk.v_proj.W) || !read_mat(blk.v_proj.b) ||
+                !read_mat(blk.out_proj.W) || !read_mat(blk.out_proj.b) ||
+                !read_mat(blk.fc1.W) || !read_mat(blk.fc1.b) ||
+                !read_mat(blk.fc2.W) || !read_mat(blk.fc2.b) ||
+                !read_mat(blk.ln1.g) || !read_mat(blk.ln1.beta) ||
+                !read_mat(blk.ln2.g) || !read_mat(blk.ln2.beta)) {
+                std::cerr << "ERRO: falha ao ler pesos do bloco " << l
+                          << "." << std::endl;
+                return false;
+            }
+        }
+
+        std::cout << "Pesos carregados de: " << caminho << std::endl;
+        return true;
+    }
 };
 
 // ============================================================================
@@ -593,21 +749,27 @@ std::vector<std::vector<int>> load_data(const std::string& path,
 int main(int argc, char** argv) {
     std::string treino = "dados/embeddings/treino_final.txt";
     std::string vocab = "dados/embeddings/holdout/fase6/bpe/vocab.json";
+    std::string holdout = "dados/embeddings/holdout/fase6/holdout.txt";
+    std::string pesos_path = "dados/embeddings/output_pesos.json";
     int epochs = 1, batch = 8, max_seq = 128;
     long max_tokens = 1000000;
     float lr = 1e-3f;
+    bool eval_only = false;
     std::string save_pesos_path;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--treino" && i + 1 < argc) treino = argv[++i];
         else if (a == "--vocab" && i + 1 < argc) vocab = argv[++i];
+        else if (a == "--holdout" && i + 1 < argc) holdout = argv[++i];
+        else if (a == "--pesos" && i + 1 < argc) pesos_path = argv[++i];
         else if (a == "--epochs" && i + 1 < argc) epochs = std::stoi(argv[++i]);
         else if (a == "--batch" && i + 1 < argc) batch = std::stoi(argv[++i]);
         else if (a == "--lr" && i + 1 < argc) lr = std::stof(argv[++i]);
         else if (a == "--max-seq" && i + 1 < argc) max_seq = std::stoi(argv[++i]);
         else if (a == "--max-tokens" && i + 1 < argc) max_tokens = std::stol(argv[++i]);
         else if (a == "--save-pesos" && i + 1 < argc) save_pesos_path = argv[++i];
+        else if (a == "--eval-only" || a == "--avaliar") eval_only = true;
     }
 
     BPETokenizer tk;
@@ -617,6 +779,64 @@ int main(int argc, char** argv) {
     }
     std::cout << "Vocab: " << tk.vocab_size << "\n";
 
+    // ------------------------------------------------------------------
+    // Avaliação no holdout (somente forward, sem backward nem sgd_step)
+    // ------------------------------------------------------------------
+    if (eval_only) {
+        ModelConfig cfg;
+        if (!load_config(pesos_path + ".json", cfg)) {
+            std::cerr << "ERRO: config nao encontrado ou invalido: "
+                      << pesos_path << ".json\n";
+            return 1;
+        }
+        std::cout << "Config: vocab=" << cfg.vocab << " dim=" << cfg.dim
+                  << " layers=" << cfg.layers << " max_seq=" << cfg.max_seq << "\n";
+        if (cfg.vocab != tk.vocab_size) {
+            std::cerr << "AVISO: vocab do config (" << cfg.vocab
+                      << ") difere do vocab carregado (" << tk.vocab_size
+                      << "). Tokens fora do alcance caem no id 0.\n";
+        }
+
+        Model model(cfg.vocab, cfg.dim, cfg.layers, cfg.max_seq);
+        if (!model.load_pesos(pesos_path)) {
+            std::cerr << "ERRO: falha ao carregar os pesos.\n";
+            return 1;
+        }
+
+        auto hold = load_data(holdout, tk, cfg.max_seq);
+        std::cout << "Sequências de holdout: " << hold.size() << "\n";
+
+        double total_loss = 0.0;
+        long total_tok = 0;
+        double total_seq_loss = 0.0;
+        long nseq = 0;
+        for (const auto& seq : hold) {
+            long n = 0;
+            double s = model.eval_loss(seq, n);
+            if (n <= 0) continue;
+            total_loss += s;
+            total_tok += n;
+            total_seq_loss += s / (double)n;  // media por token da sequencia
+            nseq++;
+        }
+
+        double mean_loss = total_tok ? total_loss / (double)total_tok : 0.0;
+        double mean_seq_loss = nseq ? total_seq_loss / (double)nseq : 0.0;
+        double ppl = std::exp(mean_loss);
+        std::cout << std::setprecision(6);
+        std::cout << "Eval (somente forward, sem backward):\n"
+                  << "  sequencias = " << nseq << "\n"
+                  << "  tokens avaliados = " << total_tok << "\n"
+                  << "  loss media por token = " << mean_loss << "\n"
+                  << "  perplexidade = exp(loss) = " << ppl << "\n"
+                  << "  loss media por sequencia (agregacao do print de treino) = "
+                  << mean_seq_loss << "\n";
+        return 0;
+    }
+
+    // ------------------------------------------------------------------
+    // Treino
+    // ------------------------------------------------------------------
     auto data = load_data(treino, tk, max_seq);
     std::cout << "Sequências: " << data.size() << "\n";
 
