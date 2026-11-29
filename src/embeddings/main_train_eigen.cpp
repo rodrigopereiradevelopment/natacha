@@ -54,63 +54,178 @@ struct BPETokenizer {
     int vocab_size = 0;
     int unk_id = 0, bos_id = 1, eos_id = 2, pad_id = 3;
 
+    // Marcador de fim de palavra (U+2581) usado como SUFIXO
+    // (treat_whitespace_as_suffix=True no sentencepiece).
+    static const std::string& word_marker() {
+        static const std::string marker = "\xE2\x96\x81";  // ▁
+        return marker;
+    }
+
+    static bool is_space(unsigned char c) {
+        return c == ' ' || c == '\t' || c == '\n' ||
+               c == '\r' || c == '\f' || c == '\v';
+    }
+
+    // Comprimento de um caractere UTF-8 a partir do primeiro byte.
+    static size_t utf8_char_len(unsigned char c) {
+        if (c < 0x80) return 1;
+        if ((c & 0xE0) == 0xC0) return 2;
+        if ((c & 0xF0) == 0xE0) return 3;
+        if ((c & 0xF8) == 0xF0) return 4;
+        return 1;  // byte invalido/continuacao: avanca 1 para nao travar
+    }
+
     bool load(const std::string& path) {
         std::ifstream f(path);
-        if (!f) return false;
-        std::string c((std::istreambuf_iterator<char>(f)), {});
-        size_t pos = 0;
-        while (pos < c.size()) {
-            size_t ks = c.find('"', pos);
-            if (ks == std::string::npos) break;
-            size_t ke = c.find('"', ks + 1);
-            if (ke == std::string::npos) break;
-            std::string tok = c.substr(ks + 1, ke - ks - 1);
-            size_t colon = c.find(':', ke);
-            if (colon == std::string::npos) break;
-            size_t vs = colon + 1;
-            while (vs < c.size() && std::isspace(c[vs])) vs++;
-            size_t ve = vs;
-            while (ve < c.size() && (std::isdigit(c[ve]) || c[ve] == '-')) ve++;
-            int id = std::stoi(c.substr(vs, ve - vs));
-            vocab[tok] = id;
-            id_to_token[id] = tok;
-            vocab_size = std::max(vocab_size, id + 1);
-            pos = ve;
+        if (!f) {
+            std::cerr << "Erro: nao foi possivel abrir o vocab: " << path << "\n";
+            return false;
         }
-        return !vocab.empty();
+
+        json j;
+        try {
+            f >> j;
+        } catch (const std::exception& e) {
+            std::cerr << "Erro: JSON invalido em " << path << ": "
+                      << e.what() << "\n";
+            return false;
+        }
+
+        if (!j.is_object()) {
+            std::cerr << "Erro: o vocab deve ser um objeto JSON {token: id}, "
+                         "mas veio " << j.type_name() << ": " << path << "\n";
+            return false;
+        }
+
+        vocab.clear();
+        id_to_token.clear();
+        vocab_size = 0;
+
+        for (auto it = j.begin(); it != j.end(); ++it) {
+            if (!it.value().is_number_integer()) {
+                std::cerr << "Erro: o id do token '" << it.key()
+                          << "' nao e um inteiro em " << path << "\n";
+                return false;
+            }
+            int id = it.value().get<int>();
+            vocab[it.key()] = id;
+            id_to_token[id] = it.key();
+            vocab_size = std::max(vocab_size, id + 1);
+        }
+
+        if (vocab.empty()) {
+            std::cerr << "Erro: vocab vazio: " << path << "\n";
+            return false;
+        }
+        return true;
+    }
+
+    // BPE por ordem de merges: os IDs do vocab.json preservam a ordem de
+    // treino do sentencepiece (menor id = merge mais antigo/maior score).
+    // Em cada passo, funde o par adjacente cujo resultado tem o menor id.
+    // O par so existe se a concatenacao estiver no vocab. O marcador ▁
+    // (sufixo) entra como um simbolo e participa dos merges normalmente.
+    //
+    // ATENCAO: a ordem de merges e INFERIDA dos IDs, nao lida de merges.txt
+    // (o merges.txt gerado e apenas a lista de pecas, nao pares de merge).
+    // Isso vale para o vocab.json atual, gerado pelo sentencepiece com IDs
+    // em ordem de score. Se o vocab for regenerado, revalidar contra
+    // sp.encode antes de usar o tokenizador em treino.
+    //
+    // Normalizacao: este encode NAO aplica nmt_nfkc. Em particular, '²'
+    // nao vira '2' e cai em unk; o SentencePiece normaliza '²' -> '2'.
+    // Aceito e documentado no README (residuo unico: "O(n²)").
+    void encode_word(const std::string& word, std::vector<int>& out) const {
+        std::vector<std::string> syms;
+        syms.reserve(word.size());
+        for (size_t pos = 0; pos < word.size();) {
+            size_t clen = utf8_char_len(static_cast<unsigned char>(word[pos]));
+            if (clen == 0 || clen > word.size() - pos) clen = 1;
+            syms.push_back(word.substr(pos, clen));
+            pos += clen;
+        }
+
+        while (syms.size() > 1) {
+            size_t best_i = syms.size();
+            int best_id = 0;
+            for (size_t i = 0; i + 1 < syms.size(); ++i) {
+                auto it = vocab.find(syms[i] + syms[i + 1]);
+                if (it == vocab.end()) continue;
+                if (best_i == syms.size() || it->second < best_id) {
+                    best_i = i;
+                    best_id = it->second;
+                }
+            }
+            if (best_i == syms.size()) break;
+            syms[best_i] += syms[best_i + 1];
+            syms.erase(syms.begin() + static_cast<long>(best_i) + 1);
+        }
+
+        for (const auto& s : syms) {
+            auto it = vocab.find(s);
+            out.push_back(it != vocab.end() ? it->second : unk_id);
+        }
     }
 
     std::vector<int> encode(const std::string& text) const {
         std::vector<int> t;
         t.push_back(bos_id);
-        std::string w;
-        for (char c : text) {
-            if (std::isspace(c)) {
-                if (!w.empty()) {
-                    auto it = vocab.find(w);
-                    t.push_back(it != vocab.end() ? it->second : unk_id);
-                    w.clear();
-                }
-            } else {
-                w += c;
-            }
+
+        size_t i = 0;
+        const size_t n = text.size();
+        while (i < n) {
+            while (i < n && is_space(static_cast<unsigned char>(text[i]))) ++i;
+            if (i >= n) break;
+
+            const size_t start = i;
+            while (i < n && !is_space(static_cast<unsigned char>(text[i]))) ++i;
+
+            // Cada palavra recebe o marcador de fim de palavra (sufixo).
+            std::string word = text.substr(start, i - start) + word_marker();
+            encode_word(word, t);
         }
-        if (!w.empty()) {
-            auto it = vocab.find(w);
-            t.push_back(it != vocab.end() ? it->second : unk_id);
-        }
+
         t.push_back(eos_id);
         return t;
     }
 
     std::string decode(const std::vector<int>& ids) const {
-        std::string s;
+        std::string joined;
         for (int id : ids) {
-            if (id == bos_id || id == eos_id || id == pad_id) continue;
+            if (id == bos_id || id == eos_id || id == pad_id || id == unk_id)
+                continue;
             auto it = id_to_token.find(id);
-            if (it != id_to_token.end()) { s += it->second; s += " "; }
+            if (it != id_to_token.end()) joined += it->second;
         }
-        return s;
+
+        // ▁ vira espaço.
+        const std::string& marker = word_marker();
+        std::string spaced;
+        spaced.reserve(joined.size() + 8);
+        for (size_t i = 0; i < joined.size();) {
+            if (joined.compare(i, marker.size(), marker) == 0) {
+                spaced += ' ';
+                i += marker.size();
+            } else {
+                spaced += joined[i++];
+            }
+        }
+
+        // Colapsa espaços repetidos e remove o espaço final.
+        std::string out;
+        out.reserve(spaced.size());
+        bool prev_space = false;
+        for (unsigned char c : spaced) {
+            if (is_space(c)) {
+                if (!prev_space && !out.empty()) out += ' ';
+                prev_space = true;
+            } else {
+                out += static_cast<char>(c);
+                prev_space = false;
+            }
+        }
+        while (!out.empty() && out.back() == ' ') out.pop_back();
+        return out;
     }
 };
 
