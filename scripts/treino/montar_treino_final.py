@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 # scripts/treino/montar_treino_final.py
 # Monta o arquivo de treino final misturando GigaVerbo limpo + Lore da Natacha.
+#
+# O GigaVerbo é lido em streaming e cortado em blocos de parágrafo:
+# cada linha não vazia é um parágrafo; linhas maiores que
+# --max-palavras-por-bloco são divididas. O limite --max-gigaverbo-tokens
+# conta palavras e funciona mesmo em arquivos sem linhas vazias (caso do
+# gigaverbo_50M_limpo.txt).
+#
 # Uso:
 #   python3 scripts/treino/montar_treino_final.py \
 #       --gigaverbo dados/embeddings/limpo/gigaverbo_50M_limpo.txt \
-#       --lore-dir dados/embeddings/limpo/fase6 \
+#       --lore-dir dados/embeddings/aprovado/fase6 \
 #       --saida dados/embeddings/treino_final.txt \
-#       --max-gigaverbo-tokens 1000000
+#       --max-gigaverbo-tokens 5000000
 
 from __future__ import annotations
 
@@ -24,6 +31,48 @@ def contar_palavras(texto: str) -> int:
     return len(texto.split())
 
 
+def carregar_gigaverbo(
+    caminho: Path,
+    max_palavras: int,
+    max_palavras_por_bloco: int,
+) -> tuple[list[str], int]:
+    """Lê o GigaVerbo em streaming e corta em blocos de parágrafo.
+
+    Cada linha não vazia é tratada como um parágrafo (o GigaVerbo limpo tem
+    um documento/comentário por linha e nenhuma linha vazia). Linhas maiores
+    que ``max_palavras_por_bloco`` são divididas em blocos desse tamanho.
+
+    O orçamento ``max_palavras`` é global: o último bloco pode ser truncado
+    para não ultrapassar o limite. Retorna ``(blocos, palavras_usadas)``.
+    """
+    blocos: list[str] = []
+    total = 0
+
+    with open(caminho, "r", encoding="utf-8") as f:
+        for linha in f:
+            linha = linha.strip()
+            if not linha:
+                continue
+
+            palavras = linha.split()
+            for inicio in range(0, len(palavras), max_palavras_por_bloco):
+                if total >= max_palavras:
+                    return blocos, total
+
+                trecho = palavras[inicio:inicio + max_palavras_por_bloco]
+                restante = max_palavras - total
+                if len(trecho) > restante:
+                    trecho = trecho[:restante]
+
+                blocos.append(" ".join(trecho))
+                total += len(trecho)
+
+                if total >= max_palavras:
+                    return blocos, total
+
+    return blocos, total
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Monta arquivo de treino final (GigaVerbo + Lore).")
     ap.add_argument("--gigaverbo", type=Path, required=True,
@@ -33,7 +82,9 @@ def main() -> None:
     ap.add_argument("--saida", type=Path, required=True,
                     help="Arquivo de saída do treino final")
     ap.add_argument("--max-gigaverbo-tokens", type=int, default=1_000_000,
-                    help="Máximo de tokens do GigaVerbo (padrao: 1M para treino rapido)")
+                    help="Máximo de palavras do GigaVerbo (proxy de tokens; padrao: 1M)")
+    ap.add_argument("--max-palavras-por-bloco", type=int, default=128,
+                    help="Máximo de palavras por bloco de parágrafo (padrao: 128)")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
@@ -55,31 +106,16 @@ def main() -> None:
     lore_palavras = contar_palavras(lore_total)
     print(f"Lore: {len(lore_files)} arquivos, {lore_palavras:,} palavras")
 
-    # --- Carrega GigaVerbo (streaming para não travar RAM) ---
-    print(f"Lendo GigaVerbo (limite {args.max_gigaverbo_tokens:,} tokens)...")
-    gv_palavras = 0
-    gv_blocos = []
-    bloco_atual = []
-
-    with open(args.gigaverbo, "r", encoding="utf-8") as f:
-        for linha in f:
-            linha = linha.strip()
-            if not linha:
-                if bloco_atual:
-                    gv_blocos.append(" ".join(bloco_atual))
-                    gv_palavras += len(bloco_atual)
-                    bloco_atual = []
-                if gv_palavras >= args.max_gigaverbo_tokens:
-                    break
-            else:
-                bloco_atual.extend(linha.split())
-
-        if bloco_atual and gv_palavras < args.max_gigaverbo_tokens:
-            gv_blocos.append(" ".join(bloco_atual))
-            gv_palavras += len(bloco_atual)
-
-    gv_total = "\n\n".join(gv_blocos)
-    print(f"GigaVerbo: {len(gv_blocos)} blocos, {gv_palavras:,} palavras (limite {args.max_gigaverbo_tokens:,})")
+    # --- Carrega GigaVerbo (streaming, em blocos de parágrafo) ---
+    print(f"Lendo GigaVerbo (limite {args.max_gigaverbo_tokens:,} palavras, "
+          f"blocos de até {args.max_palavras_por_bloco} palavras)...")
+    gv_blocos, gv_palavras = carregar_gigaverbo(
+        args.gigaverbo,
+        args.max_gigaverbo_tokens,
+        args.max_palavras_por_bloco,
+    )
+    print(f"GigaVerbo: {len(gv_blocos):,} blocos, {gv_palavras:,} palavras "
+          f"(limite {args.max_gigaverbo_tokens:,})")
 
     # --- Mistura: embaralha blocos de ambos ---
     todos_blocos = gv_blocos + lore_textos

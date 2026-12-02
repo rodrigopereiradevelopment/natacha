@@ -25,6 +25,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -724,6 +726,33 @@ struct Model {
         }
     }
 
+    // Tamanho exato do estado NATC v1 para esta arquitetura.
+    std::uintmax_t expected_pesos_size() const {
+        auto mat = [](std::uintmax_t rows, std::uintmax_t cols) {
+            return 2 * sizeof(int32_t) + rows * cols * sizeof(double);
+        };
+        auto vec = [](std::uintmax_t n) {
+            return 2 * sizeof(int32_t) + n * sizeof(double);
+        };
+
+        // magic, version, vocab, dim, layers e max_seq.
+        std::uintmax_t total = 6 * sizeof(int32_t);
+        total += mat(vocab, dim) + mat(max_seq, dim);
+        total += 2 * vec(dim);             // final_ln.g e final_ln.beta
+        total += mat(vocab, dim) + vec(vocab);  // lm_head.W e lm_head.b
+
+        for (const auto& blk : blocks) {
+            const auto d = static_cast<std::uintmax_t>(dim);
+            const auto ff = static_cast<std::uintmax_t>(blk.ff_dim);
+            total += 2 * sizeof(int32_t);  // blk_dim e blk_ff
+            total += 4 * (mat(d, d) + vec(d));  // q, k, v e out
+            total += mat(ff, d) + vec(ff);      // fc1
+            total += mat(d, ff) + vec(d);       // fc2
+            total += 4 * vec(d);                // ln1/ln2, g/beta
+        }
+        return total;
+    }
+
     // ========================================================================
     // Carregamento de pesos (espelha exatamente a ordem de save_pesos)
     // ========================================================================
@@ -744,7 +773,23 @@ struct Model {
             return false;
         }
 
-        // 2) Binário, na mesma ordem em que save_pesos escreveu.
+        // 2) Antes de ler o binário, valida seu tamanho exato.
+        const std::uintmax_t expected_size = expected_pesos_size();
+        std::error_code size_ec;
+        const std::uintmax_t actual_size = std::filesystem::file_size(caminho, size_ec);
+        if (size_ec) {
+            std::cerr << "ERRO: nao conseguiu obter o tamanho de " << caminho
+                      << ": " << size_ec.message() << std::endl;
+            return false;
+        }
+        if (actual_size != expected_size) {
+            std::cerr << "ERRO: tamanho invalido para " << caminho
+                      << ": esperado " << expected_size << " bytes, encontrado "
+                      << actual_size << " bytes." << std::endl;
+            return false;
+        }
+
+        // 3) Binário, na mesma ordem em que save_pesos escreveu.
         std::ifstream in(caminho, std::ios::binary);
         if (!in) {
             std::cerr << "ERRO: nao conseguiu abrir " << caminho
@@ -807,9 +852,11 @@ struct Model {
             int32_t blk_dim = 0, blk_ff = 0;
             in.read(reinterpret_cast<char*>(&blk_dim), sizeof(blk_dim));
             in.read(reinterpret_cast<char*>(&blk_ff), sizeof(blk_ff));
-            if (!in || blk_dim != dim || blk_ff != blk.ff_dim) {
+            if (!in || blk_dim != 256 || blk_ff != 1024 ||
+                blk_dim != dim || blk_ff != blk.ff_dim) {
                 std::cerr << "ERRO: dimensoes do bloco " << l
-                          << " nao batem." << std::endl;
+                          << " nao batem (esperado dim=256/ff=1024; recebido "
+                          << blk_dim << "/" << blk_ff << ")." << std::endl;
                 return false;
             }
             if (!read_mat(blk.q_proj.W) || !read_mat(blk.q_proj.b) ||
@@ -824,6 +871,17 @@ struct Model {
                           << "." << std::endl;
                 return false;
             }
+        }
+
+        if (in.peek() != std::char_traits<char>::eof()) {
+            std::cerr << "ERRO: bytes residuais ao final de " << caminho
+                      << std::endl;
+            return false;
+        }
+        if (in.bad()) {
+            std::cerr << "ERRO: falha de leitura ao final de " << caminho
+                      << std::endl;
+            return false;
         }
 
         std::cout << "Pesos carregados de: " << caminho << std::endl;
@@ -870,14 +928,24 @@ int main(int argc, char** argv) {
     long max_tokens = 1000000;
     float lr = 1e-3f;
     bool eval_only = false;
+    bool pesos_explicit = false;
     std::string save_pesos_path;
+    std::string init_pesos_path;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
+        if (a == "--init-pesos" && i + 1 >= argc) {
+            std::cerr << "ERRO: --init-pesos exige um caminho de pesos." << std::endl;
+            return 2;
+        }
         if (a == "--treino" && i + 1 < argc) treino = argv[++i];
         else if (a == "--vocab" && i + 1 < argc) vocab = argv[++i];
         else if (a == "--holdout" && i + 1 < argc) holdout = argv[++i];
-        else if (a == "--pesos" && i + 1 < argc) pesos_path = argv[++i];
+        else if (a == "--pesos" && i + 1 < argc) {
+            pesos_path = argv[++i];
+            pesos_explicit = true;
+        }
+        else if (a == "--init-pesos" && i + 1 < argc) init_pesos_path = argv[++i];
         else if (a == "--epochs" && i + 1 < argc) epochs = std::stoi(argv[++i]);
         else if (a == "--batch" && i + 1 < argc) batch = std::stoi(argv[++i]);
         else if (a == "--lr" && i + 1 < argc) lr = std::stof(argv[++i]);
@@ -885,6 +953,34 @@ int main(int argc, char** argv) {
         else if (a == "--max-tokens" && i + 1 < argc) max_tokens = std::stol(argv[++i]);
         else if (a == "--save-pesos" && i + 1 < argc) save_pesos_path = argv[++i];
         else if (a == "--eval-only" || a == "--avaliar") eval_only = true;
+    }
+
+    if (!init_pesos_path.empty() && eval_only) {
+        std::cerr << "ERRO: --init-pesos nao pode ser combinado com "
+                     "--eval-only/--avaliar." << std::endl;
+        return 2;
+    }
+    if (!init_pesos_path.empty() && pesos_explicit) {
+        std::cerr << "ERRO: --init-pesos nao pode ser combinado com --pesos."
+                  << std::endl;
+        return 2;
+    }
+    if (!init_pesos_path.empty() && !save_pesos_path.empty()) {
+        std::error_code init_path_ec, save_path_ec;
+        const auto init_abs = std::filesystem::absolute(
+            init_pesos_path, init_path_ec).lexically_normal();
+        const auto save_abs = std::filesystem::absolute(
+            save_pesos_path, save_path_ec).lexically_normal();
+        if (init_path_ec || save_path_ec) {
+            std::cerr << "ERRO: nao foi possivel normalizar os caminhos de "
+                         "--init-pesos/--save-pesos." << std::endl;
+            return 2;
+        }
+        if (init_abs == save_abs) {
+            std::cerr << "ERRO: --init-pesos e --save-pesos nao podem apontar "
+                         "para o mesmo arquivo: " << init_abs << std::endl;
+            return 2;
+        }
     }
 
     BPETokenizer tk;
@@ -952,10 +1048,33 @@ int main(int argc, char** argv) {
     // ------------------------------------------------------------------
     // Treino
     // ------------------------------------------------------------------
+    if (!init_pesos_path.empty()) {
+        ModelConfig init_cfg;
+        if (!load_config(init_pesos_path + ".json", init_cfg)) {
+            std::cerr << "ERRO: --init-pesos: config nao encontrado ou invalido: "
+                      << init_pesos_path << ".json" << std::endl;
+            return 1;
+        }
+        if (init_cfg.vocab != tk.vocab_size || init_cfg.dim != 256 ||
+            init_cfg.layers != 4 || init_cfg.max_seq != max_seq || max_seq != 128) {
+            std::cerr << "ERRO: --init-pesos: config incompativel. Esperado vocab="
+                      << tk.vocab_size << "/dim=256/layers=4/max_seq=128; recebido vocab="
+                      << init_cfg.vocab << "/dim=" << init_cfg.dim << "/layers="
+                      << init_cfg.layers << "/max_seq=" << init_cfg.max_seq
+                      << "; max_seq da CLI=" << max_seq << "." << std::endl;
+            return 1;
+        }
+    }
+
     auto data = load_data(treino, tk, max_seq);
     std::cout << "Sequências: " << data.size() << "\n";
 
     Model model(tk.vocab_size, 256, 4, 128);
+    if (!init_pesos_path.empty() && !model.load_pesos(init_pesos_path)) {
+        std::cerr << "ERRO: falha ao carregar os pesos iniciais de "
+                  << init_pesos_path << std::endl;
+        return 1;
+    }
     std::cout << "Modelo: 4L/256d/4h, atenção EIGEN (2D validada)\n";
 
     long gtok = 0;
