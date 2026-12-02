@@ -1,0 +1,119 @@
+linha_origem	regiao	trecho
+136	nucleo-prosa	skip gram prediz as palavras do contexto a partir da palavra central na janela do modelo. negative sampling acelera o treinamento do word2vec reduzindo o custo de processamento da matriz. o gradiente descendente ajusta a taxa de aprendizado para encontrar o vale da função de erro. retropropagacao propaga o erro para tras ajustando cada peso e bias do modelo.
+158	nucleo-prosa	c++20 introduziu conceitos e modulos que otimizam o tempo de compilacao e a checagem de tipos em tempo de compilar
+159	nucleo-prosa	o gerenciamento de memória com std unique ptr garante posse exclusiva e desalocacao automatica sem overhead
+161	nucleo-prosa	std weak ptr previne referencias circulares que causam vazamento de memória em estruturas de grafos complexas
+162	nucleo-prosa	o padrao raii aloca recursos no construtor e os libera no destrutor garantindo segurança contra excecoes
+163	nucleo-prosa	o Event Bus assincrono utiliza std mutex e std condition variable para sincronizar filas de mensagens entre threads
+164	nucleo-prosa	a matriz de pesos da rede neural armazena tensores contiguos na memória cache para maximizar o throughput
+165	nucleo-prosa	a função de ativação leaky relu matem um gradiente não nulo para valores negativos evitando neuronios mortos
+167	nucleo-prosa	a entropia cruzada mede a divergencia entre a distribuicao de probabilidade prevista e os rotulos reais
+168	nucleo-prosa	a inicialização de xavier ajusta a variancia dos pesos iniciais para evitar a explosao ou esvanecimento do gradiente
+170	nucleo-prosa	a porta cnot cria emaranhamento quântico entre o qubit de controle e o qubit alvo no simulador aer
+172	nucleo-prosa	o operador de medicao colapsa o vetor de estado quântico em uma base computacional definida
+177	nucleo-prosa	a teoria da relatividade de einstein redefiniu a nocao de espaço e tempo como um tecido quadridimensional continuo
+178	nucleo-prosa	o principio da incerteza de heisenberg estabelece que não e possível determinar posicao e momento simultaneamente
+200	nucleo-prosa	o grande colisor de hadrons no cern acelera protons a velocidades proximas a luz para simular as condicoes primordiais do universo
+201	nucleo-prosa	as colisoes de alta energia no cern quebram particulas subatomicas revelando quarks gluons e a assinatura do boson de higgs
+203	nucleo-prosa	a computação quântica utiliza o circuito qiskit para manipular qubits atraves de transformacoes unitarias e matrizes complexas
+205	nucleo-prosa	a porta cnot realiza uma operacao não controlada criando emaranhamento quântico entre o qubit de controle e o qubit alvo
+207	nucleo-prosa	a decoerência quântica e a perda de informacao de fase provocada pela interacao do sistema com o ambiente externo gerando ruido de readout
+208	nucleo-prosa	o algoritmo de shor utiliza a transformada de fourier quântica para fatorar numeros inteiros em tempo polinomial ameacando a criptografia assimetrica
+209	nucleo-prosa	o algoritmo de grover oferece uma aceleracao quadratica na busca em bancos de dados não estruturados utilizando a amplificacao de amplitude
+216	nucleo-prosa	o gerenciamento manual de memória com ponteiros inteligentes evita vazamentos de memória e mantem o consumo de recursos sob controle
+217	nucleo-prosa	a otimizacao da matriz de embeddings com skip gram e negative sampling reduz o custo computacional e aproxima palavras com contextos similares
+219	nucleo-prosa	cada epoch de treinamento e uma etapa de aprendizado continuo onde a rede ajusta suas conexoes neurais para compreender a linguagem humana
+221	nucleo-prosa	a celula lstm resolve o problema do esvanecimento do gradiente utilizando portas de controle de fluxo de informacao
+222	nucleo-prosa	a porta de esquecimento forget gate decide quais informacoes da celula de memória devem ser descartadas
+223	nucleo-prosa	a porta de entrada input gate seleciona quais novos valores do vetor de entrada atualizam o estado da celula
+225	nucleo-prosa	o algoritmo de retropropagacao no tempo backpropagation through time calcula os gradientes ao longo da sequencia temporal
+229	nucleo-prosa	a comunicacao entre os quatro projetos ocorre via Event Bus em typescript mantendo o desacoplamento total das classes
+236	nucleo-prosa	o otimizador ajusta a matriz de pesos iterativamente reduzindo a divergencia entre o valor previsto e o valor real
+244	nucleo-prosa	o padrao raii aloca recursos no construtor do objeto e garante a liberacao automatica no destrutor prevenindo vazamentos
+245	nucleo-prosa	a alocacao dinamica de memória com ponteiros brutos em C++ e suscetivel a ponteiros pendentes e estouro de buffer
+246	nucleo-prosa	o c++20 introduziu conceitos e modulos para validar restricoes de tipos no modelo de compilar com clareza
+247	nucleo-prosa	o uso de std move transfere a posse de recursos sem a necessidade de copiar vetores pesados na memória RAM
+249	nucleo-prosa	a matriz de pesos do modelo armazena os tensores de forma contigua na memória cache do processador
+250	nucleo-prosa	a função de ativação leaky relu matem o fluxo de gradiente ativo mesmo para entradas com valores negativos
+251	nucleo-prosa	o otimizador adaptativo calcula a media movel do gradiente para acelerar a convergencia da função de erro
+252	nucleo-prosa	a entropia cruzada quantifica a diferença entre a distribuicao de probabilidades estimada e os rotulos
+253	nucleo-prosa	a inicialização de xavier preserva a variancia dos dados em cada camada oculta da rede neural
+255	nucleo-prosa	a porta quântica cnot gera emaranhamento permitindo que o estado de um qubit dependa do estado do outro
+256	nucleo-prosa	o ruido de medicao quântica fornece uma fonte de aleatoriedade pura para calibrar a amostragem de dados
+257	nucleo-prosa	o gato de schrodinger ilustra a superposição quântica onde o sistema permanece indeterminado até o ato de medicao
+338	nucleo-prosa	o uso de std unique ptr garante que a memória seja liberada automaticamente quando o escopo termina sem vazamentos
+341	nucleo-prosa	o std move transfere propriedade de recursos pesados sem copiar dados brutos economizando ciclos valiosos de CPU
+342	nucleo-prosa	templates em c++20 permitem generacidade segura com verificacao em tempo de compilacao evitando erros de tipo em runtime
+345	nucleo-prosa	cache da CPU e crucial para performance e alinhar estruturas de dados evita penalidades de cache miss frequentes
+347	nucleo-prosa	bibliotecas de ml em python são vastas mas a execucao final em C++ garante latencia minima e controle total
+354	nucleo-prosa	o std vector em c++20 oferece crescimento dinamico seguro mas reserve memória antecipadamente para evitar realocacoes custosas
+356	nucleo-prosa	corrotinas em c++20 permitem escrita assincrona mais limpa sem o inferno de callbacks comum em codigos antigos
+357	nucleo-prosa	modules em c++20 substituem headers tradicionais acelerando compilacao e encapsulando melhor as dependencias internas do projeto
+358	nucleo-prosa	python e flexivel demais para producao critica mas perfeito para explorar algoritmos antes de fixa los em C++
+366	nucleo-prosa	std make shared otimiza a alocacao de contadores de referencia agrupando dados e contador no mesmo bloco de memória
+367	nucleo-prosa	move semantics em c++20 transformam copias caras em transferencias baratas essenciais para manipulacao de grandes matrizes de dados
+370	nucleo-prosa	o cache l1 da CPU e miudo mas rapido e alinhar dados para caber nele acelera loops criticos intensamente
+371	nucleo-prosa	prefetching de dados em C++ pode esconder latencia de memória buscando informacoes antes que sejam realmente necessarias
+372	nucleo-prosa	python facilita a visualizacao de dados gerados pelo motor C++ atraves de matplotlib ou jupyter notebooks interativos
+373	nucleo-prosa	scripts python automatizam testes de integracao verificando se as saidas do C++ batem com expectativas matematicas precisas
+385	nucleo-prosa	o uso de constexpr em c++20 permite calculos em tempo de compilacao reduzindo carga computacional durante a execucao real
+387	nucleo-prosa	ranges em c++20 simplificam operacoes em colecoes permitindo composicao declarativa de filtros e transformacoes sem loops explicitos verbosos
+392	nucleo-prosa	mutexes e atomics em c++20 sincronizam acesso a dados compartilhados mas o ideal e evitar compartilhamento sempre que possível
+393	nucleo-prosa	thread local storage em C++ permite variaveis exclusivas por thread eliminando necessidade de sincronizacao para dados não compartilhados
+400	nucleo-prosa	python permanece util para glue code conectando componentes C++ a servicos externos apis web ou bancos de dados relacionais comuns
+420	nucleo-prosa	python permite explorar caminhos rapidamente mas C++ exige compromisso com o caminho escolhido refinando-o até atingir maturidade e estabilidade plenas
+426	nucleo-prosa	c++20 oferece recursos que facilitam essa resistencia tornando o código mais expressivo seguro e eficiente sem sacrificar controle de baixo nivel essencial
+427	nucleo-prosa	python complementa essa abordagem fornecendo ecossistema rico para analise de dados visualizacao e integracao com servicos cloud modernos e escalaveis facilmente
+545	nucleo-prosa	próxima fase e rnn mas hoje o corpus segura o skip gram
+565	nucleo-prosa	a mecanica quântica revolucionou a ciencia ao demonstrar que o universo em escala subatomica não opera pelas leis rigidas da fisica classica experimentos como a fenda dupla provaram que particulas de luz podem se comportar simultaneamente como ondas e particulas dependendo do ato de observação inserindo o observador como parte fundamental da realidade o principio da incerteza de werner heisenberg estabeleceu que e impossivel determinar com precisao absoluta e simultanea a posicao e a velocidade de uma particula revelando que o ruido e a probabilidade são propriedades intrinsecas da materia além disso o emaranhamento quântico provou que duas particulas separadas por anos luz de distancia podem interagir instantaneamente desafiando a lógica do espaço tempo tradicional na termodinamica moderna cientistas descobriram que flutuacoes de calor residual e pocos de piche fotonicos podem ser convertidos em trabalho util transformando o ruido termico em recurso criativo e abrindo caminho para uma nova era de computação hibrida onde algoritmos classicos cooperam com a superposição de qubits para processar o caos e simular a própria complexidade da natureza humana
+584	nucleo-prosa	o contraste do exemplo negativo com a confirmacao do positivo ajuda a rede a aprender o que e relevante e o que não e
+585	nucleo-prosa	cada gradiente indica a direcao de descida no espaço de perda e a taxa de aprendizado controla a velocidade da descida
+586	nucleo-prosa	cada epoch representa a persistencia do treinamento e a função de perda reflete a realidade do erro
+594	nucleo-prosa	warnings são alertas do compilador que exigem cuidado do programador e o debug e uma investigacao profunda do comportamento do sistema
+599	nucleo-prosa	o processamento e a transformacao dos dados e a thread e o paralelismo que acelera a execucao
+600	nucleo-prosa	sinal e comunicacao entre processos e pipe e o encadeamento de tarefas
+603	nucleo-prosa	um exemplo de código python para criar um circuito quântico simples usa a biblioteca qiskit e define um circuito com dois qubits e duas saidas aplicando a porta hadamard no primeiro qubit e a porta cnot entre os dois qubits para gerar entrelaçamento
+609	nucleo-prosa	a diferença entre C++ e python e que C++ e compilado e python e interpretado
+610	nucleo-prosa	C++ e mais rapido python e mais rapido de escrever
+612	nucleo-prosa	a computação quântica usa qubits que podem ser zero um ou ambos ao mesmo tempo gracas a superposição
+615	nucleo-prosa	o qiskit serve de ponte entre o código python e o hardware quântico
+624	nucleo-prosa	typescript adiciona tipos ao javascript para evitar erros usando interfaces classes e generics
+626	nucleo-prosa	javascript e assincrono com promises e async await e typescript também
+639	nucleo-prosa	rust e uma linguagem moderna criada pela mozilla usada em sistemas de alta performance
+677	nucleo-prosa	a função de ativação define a saida de um neurônio sendo que a sigmoid transforma a soma ponderada em um valor entre 0 e 1 e a relu mantem os valores positivos e zera os negativos.
+686	nucleo-prosa	a função de custo mede o erro do modelo e a perda e o valor dessa função quanto menor melhor.
+732	nucleo-prosa	o boson de higgs e para a fisica o que o neurônio e para a ia.
+745	nucleo-prosa	o Event Bus em typescript e o único canal sem acoplamento entre os quatro projetos do ecossistema.
+755	nucleo-prosa	negative sampling acelera o treinamento do word2vec reduzindo o custo de processamento da matriz.
+756	nucleo-prosa	o gradiente descendente ajusta a taxa de aprendizado para encontrar o vale da função de erro.
+802	nucleo-prosa	o calculo diferencial e a matemática das taxas de mudanca. a derivada de uma função mede a taxa de mudanca da saida em relacao a entrada. o gradiente e o vetor de derivadas parciais que aponta na direcao de maior aumento da função. o gradiente descendente move os parâmetros na direcao oposta ao gradiente para minimizar a função de custo. a regra da cadeia permite calcular a derivada de uma função composta. o backpropagation usa a regra da cadeia para calcular os gradientes de cada parâmetro.
+823	nucleo-prosa	o encoder processa a sequencia de entrada e gera representacoes contextuais. o decoder gera a sequencia de saida usando as representacoes do encoder e a atenção sobre a própria saida. a normalizacao de camada estabiliza o treinamento normalizando as ativacoes de cada camada. o residual connection soma a entrada a saida de cada subcamada evitando o problema do gradiente que desaparece. o positional encoding injeta informacao sobre a posicao de cada token na sequencia.
+824	nucleo-prosa	a lstm e uma rede recorrente com portas que controlam o fluxo de informacao. a porta de esquecimento decide o que esquecer da memória de longo prazo. a porta de entrada decide o que adicionar a memória de longo prazo. a porta de saida decide o que usar da memória de longo prazo para gerar a saida. a gru e uma versão simplificada da lstm com apenas duas portas.
+997	nucleo-prosa	move semantics em c++20 transformam copias caras em transferencias baratas essenciais para grandes matrizes
+998	nucleo-prosa	o uso de constexpr em c++20 permite calculos em tempo de compilacao reduzindo carga computacional
+1000	nucleo-prosa	ranges em c++20 simplificam operacoes em colecoes permitindo composicao declarativa de filtros e transformacoes
+1001	nucleo-prosa	corrotinas em c++20 permitem escrita assincrona mais limpa sem o inferno de callbacks
+1005	nucleo-prosa	mutexes e atomics em c++20 sincronizam acesso a dados compartilhados mas o ideal e evitar compartilhamento
+1007	nucleo-prosa	scripts python automatizam testes de integracao verificando se as saidas do C++ batem com expectativas
+1008	nucleo-prosa	python facilita a visualizacao de dados gerados pelo motor C++ atraves de matplotlib
+1035	nucleo-prosa	python complementa essa abordagem fornecendo ecossistema rico para analise de dados e visualizacao
+1065	nucleo-prosa	rust previne use after free errors garantindo ponteiros pendentes nunca dereferenciados
+1066	nucleo-prosa	rust usa borrow checker prevenindo data races em código concorrente
+1120	nucleo-prosa	os bisavos mcculloch e pitts desenharam o primeiro modelo matematico de neurônio artificial em 1943
+1145	nucleo-prosa	C++ e uma linguagem de programacao focada em controle de memória
+1360	nucleo-prosa	rust tem zero-cost abstractions
+1507	nucleo-prosa	arquitetura event-driven reage a eventos
+1508	nucleo-prosa	event-driven escala bem
+1509	nucleo-prosa	event-driven complica debug
+1510	nucleo-prosa	event-driven exige rastreabilidade
+1536	nucleo-prosa	três problemas dificeis: cache invalidation, naming, off by one
+2289	lote-3	algoritmo de kruskal constroi arvore geradora minima com arestas baratas.
+2292	lote-3	algoritmo guloso escolhe a melhor opcao local a cada passo.
+2294	lote-3	counting sort funciona quando o range de valores e pequeno.
+2298	lote-3	tabela hash degenera para lista em caso de colisoes massivas.
+2299	lote-3	thread e a menor unidade de execucao dentro de um processo.
+2300	lote-3	context switch troca a CPU de uma thread para outra.
+2303	lote-3	chamada de sistema custa mais que chamada de função comum.
+2305	lote-3	std bind pre-fixa argumentos de função.
+2315	lote-3	valgrind e mais lento que sanitizer mas não precisa de flag.
+3230	partes-1-3	dna e o livro de receitas que a celula guarda no cofre

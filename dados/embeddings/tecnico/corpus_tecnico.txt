@@ -1,0 +1,118 @@
+skip gram prediz as palavras do contexto a partir da palavra central na janela do modelo. negative sampling acelera o treinamento do word2vec reduzindo o custo de processamento da matriz. o gradiente descendente ajusta a taxa de aprendizado para encontrar o vale da função de erro. retropropagacao propaga o erro para tras ajustando cada peso e bias do modelo.
+c++20 introduziu conceitos e modulos que otimizam o tempo de compilacao e a checagem de tipos em tempo de compilar
+o gerenciamento de memória com std unique ptr garante posse exclusiva e desalocacao automatica sem overhead
+std weak ptr previne referencias circulares que causam vazamento de memória em estruturas de grafos complexas
+o padrao raii aloca recursos no construtor e os libera no destrutor garantindo segurança contra excecoes
+o Event Bus assincrono utiliza std mutex e std condition variable para sincronizar filas de mensagens entre threads
+a matriz de pesos da rede neural armazena tensores contiguos na memória cache para maximizar o throughput
+a função de ativação leaky relu matem um gradiente não nulo para valores negativos evitando neuronios mortos
+a entropia cruzada mede a divergencia entre a distribuicao de probabilidade prevista e os rotulos reais
+a inicialização de xavier ajusta a variancia dos pesos iniciais para evitar a explosao ou esvanecimento do gradiente
+a porta cnot cria emaranhamento quântico entre o qubit de controle e o qubit alvo no simulador aer
+o operador de medicao colapsa o vetor de estado quântico em uma base computacional definida
+a teoria da relatividade de einstein redefiniu a nocao de espaço e tempo como um tecido quadridimensional continuo
+o principio da incerteza de heisenberg estabelece que não e possível determinar posicao e momento simultaneamente
+o grande colisor de hadrons no cern acelera protons a velocidades proximas a luz para simular as condicoes primordiais do universo
+as colisoes de alta energia no cern quebram particulas subatomicas revelando quarks gluons e a assinatura do boson de higgs
+a computação quântica utiliza o circuito qiskit para manipular qubits atraves de transformacoes unitarias e matrizes complexas
+a porta cnot realiza uma operacao não controlada criando emaranhamento quântico entre o qubit de controle e o qubit alvo
+a decoerência quântica e a perda de informacao de fase provocada pela interacao do sistema com o ambiente externo gerando ruido de readout
+o algoritmo de shor utiliza a transformada de fourier quântica para fatorar numeros inteiros em tempo polinomial ameacando a criptografia assimetrica
+o algoritmo de grover oferece uma aceleracao quadratica na busca em bancos de dados não estruturados utilizando a amplificacao de amplitude
+o gerenciamento manual de memória com ponteiros inteligentes evita vazamentos de memória e mantem o consumo de recursos sob controle
+a otimizacao da matriz de embeddings com skip gram e negative sampling reduz o custo computacional e aproxima palavras com contextos similares
+cada epoch de treinamento e uma etapa de aprendizado continuo onde a rede ajusta suas conexoes neurais para compreender a linguagem humana
+a celula lstm resolve o problema do esvanecimento do gradiente utilizando portas de controle de fluxo de informacao
+a porta de esquecimento forget gate decide quais informacoes da celula de memória devem ser descartadas
+a porta de entrada input gate seleciona quais novos valores do vetor de entrada atualizam o estado da celula
+o algoritmo de retropropagacao no tempo backpropagation through time calcula os gradientes ao longo da sequencia temporal
+a comunicacao entre os quatro projetos ocorre via Event Bus em typescript mantendo o desacoplamento total das classes
+o otimizador ajusta a matriz de pesos iterativamente reduzindo a divergencia entre o valor previsto e o valor real
+o padrao raii aloca recursos no construtor do objeto e garante a liberacao automatica no destrutor prevenindo vazamentos
+a alocacao dinamica de memória com ponteiros brutos em C++ e suscetivel a ponteiros pendentes e estouro de buffer
+o c++20 introduziu conceitos e modulos para validar restricoes de tipos no modelo de compilar com clareza
+o uso de std move transfere a posse de recursos sem a necessidade de copiar vetores pesados na memória RAM
+a matriz de pesos do modelo armazena os tensores de forma contigua na memória cache do processador
+a função de ativação leaky relu matem o fluxo de gradiente ativo mesmo para entradas com valores negativos
+o otimizador adaptativo calcula a media movel do gradiente para acelerar a convergencia da função de erro
+a entropia cruzada quantifica a diferença entre a distribuicao de probabilidades estimada e os rotulos
+a inicialização de xavier preserva a variancia dos dados em cada camada oculta da rede neural
+a porta quântica cnot gera emaranhamento permitindo que o estado de um qubit dependa do estado do outro
+o ruido de medicao quântica fornece uma fonte de aleatoriedade pura para calibrar a amostragem de dados
+o gato de schrodinger ilustra a superposição quântica onde o sistema permanece indeterminado até o ato de medicao
+o uso de std unique ptr garante que a memória seja liberada automaticamente quando o escopo termina sem vazamentos
+o std move transfere propriedade de recursos pesados sem copiar dados brutos economizando ciclos valiosos de CPU
+templates em c++20 permitem generacidade segura com verificacao em tempo de compilacao evitando erros de tipo em runtime
+cache da CPU e crucial para performance e alinhar estruturas de dados evita penalidades de cache miss frequentes
+bibliotecas de ml em python são vastas mas a execucao final em C++ garante latencia minima e controle total
+o std vector em c++20 oferece crescimento dinamico seguro mas reserve memória antecipadamente para evitar realocacoes custosas
+corrotinas em c++20 permitem escrita assincrona mais limpa sem o inferno de callbacks comum em codigos antigos
+modules em c++20 substituem headers tradicionais acelerando compilacao e encapsulando melhor as dependencias internas do projeto
+python e flexivel demais para producao critica mas perfeito para explorar algoritmos antes de fixa los em C++
+std make shared otimiza a alocacao de contadores de referencia agrupando dados e contador no mesmo bloco de memória
+move semantics em c++20 transformam copias caras em transferencias baratas essenciais para manipulacao de grandes matrizes de dados
+o cache l1 da CPU e miudo mas rapido e alinhar dados para caber nele acelera loops criticos intensamente
+prefetching de dados em C++ pode esconder latencia de memória buscando informacoes antes que sejam realmente necessarias
+python facilita a visualizacao de dados gerados pelo motor C++ atraves de matplotlib ou jupyter notebooks interativos
+scripts python automatizam testes de integracao verificando se as saidas do C++ batem com expectativas matematicas precisas
+o uso de constexpr em c++20 permite calculos em tempo de compilacao reduzindo carga computacional durante a execucao real
+ranges em c++20 simplificam operacoes em colecoes permitindo composicao declarativa de filtros e transformacoes sem loops explicitos verbosos
+mutexes e atomics em c++20 sincronizam acesso a dados compartilhados mas o ideal e evitar compartilhamento sempre que possível
+thread local storage em C++ permite variaveis exclusivas por thread eliminando necessidade de sincronizacao para dados não compartilhados
+python permanece util para glue code conectando componentes C++ a servicos externos apis web ou bancos de dados relacionais comuns
+python permite explorar caminhos rapidamente mas C++ exige compromisso com o caminho escolhido refinando-o até atingir maturidade e estabilidade plenas
+c++20 oferece recursos que facilitam essa resistencia tornando o código mais expressivo seguro e eficiente sem sacrificar controle de baixo nivel essencial
+python complementa essa abordagem fornecendo ecossistema rico para analise de dados visualizacao e integracao com servicos cloud modernos e escalaveis facilmente
+próxima fase e rnn mas hoje o corpus segura o skip gram
+a mecanica quântica revolucionou a ciencia ao demonstrar que o universo em escala subatomica não opera pelas leis rigidas da fisica classica experimentos como a fenda dupla provaram que particulas de luz podem se comportar simultaneamente como ondas e particulas dependendo do ato de observação inserindo o observador como parte fundamental da realidade o principio da incerteza de werner heisenberg estabeleceu que e impossivel determinar com precisao absoluta e simultanea a posicao e a velocidade de uma particula revelando que o ruido e a probabilidade são propriedades intrinsecas da materia além disso o emaranhamento quântico provou que duas particulas separadas por anos luz de distancia podem interagir instantaneamente desafiando a lógica do espaço tempo tradicional na termodinamica moderna cientistas descobriram que flutuacoes de calor residual e pocos de piche fotonicos podem ser convertidos em trabalho util transformando o ruido termico em recurso criativo e abrindo caminho para uma nova era de computação hibrida onde algoritmos classicos cooperam com a superposição de qubits para processar o caos e simular a própria complexidade da natureza humana
+o contraste do exemplo negativo com a confirmacao do positivo ajuda a rede a aprender o que e relevante e o que não e
+cada gradiente indica a direcao de descida no espaço de perda e a taxa de aprendizado controla a velocidade da descida
+cada epoch representa a persistencia do treinamento e a função de perda reflete a realidade do erro
+warnings são alertas do compilador que exigem cuidado do programador e o debug e uma investigacao profunda do comportamento do sistema
+o processamento e a transformacao dos dados e a thread e o paralelismo que acelera a execucao
+sinal e comunicacao entre processos e pipe e o encadeamento de tarefas
+um exemplo de código python para criar um circuito quântico simples usa a biblioteca qiskit e define um circuito com dois qubits e duas saidas aplicando a porta hadamard no primeiro qubit e a porta cnot entre os dois qubits para gerar entrelaçamento
+a diferença entre C++ e python e que C++ e compilado e python e interpretado
+C++ e mais rapido python e mais rapido de escrever
+a computação quântica usa qubits que podem ser zero um ou ambos ao mesmo tempo gracas a superposição
+o qiskit serve de ponte entre o código python e o hardware quântico
+typescript adiciona tipos ao javascript para evitar erros usando interfaces classes e generics
+javascript e assincrono com promises e async await e typescript também
+rust e uma linguagem moderna criada pela mozilla usada em sistemas de alta performance
+a função de ativação define a saida de um neurônio sendo que a sigmoid transforma a soma ponderada em um valor entre 0 e 1 e a relu mantem os valores positivos e zera os negativos.
+a função de custo mede o erro do modelo e a perda e o valor dessa função quanto menor melhor.
+o boson de higgs e para a fisica o que o neurônio e para a ia.
+o Event Bus em typescript e o único canal sem acoplamento entre os quatro projetos do ecossistema.
+negative sampling acelera o treinamento do word2vec reduzindo o custo de processamento da matriz.
+o gradiente descendente ajusta a taxa de aprendizado para encontrar o vale da função de erro.
+o calculo diferencial e a matemática das taxas de mudanca. a derivada de uma função mede a taxa de mudanca da saida em relacao a entrada. o gradiente e o vetor de derivadas parciais que aponta na direcao de maior aumento da função. o gradiente descendente move os parâmetros na direcao oposta ao gradiente para minimizar a função de custo. a regra da cadeia permite calcular a derivada de uma função composta. o backpropagation usa a regra da cadeia para calcular os gradientes de cada parâmetro.
+o encoder processa a sequencia de entrada e gera representacoes contextuais. o decoder gera a sequencia de saida usando as representacoes do encoder e a atenção sobre a própria saida. a normalizacao de camada estabiliza o treinamento normalizando as ativacoes de cada camada. o residual connection soma a entrada a saida de cada subcamada evitando o problema do gradiente que desaparece. o positional encoding injeta informacao sobre a posicao de cada token na sequencia.
+a lstm e uma rede recorrente com portas que controlam o fluxo de informacao. a porta de esquecimento decide o que esquecer da memória de longo prazo. a porta de entrada decide o que adicionar a memória de longo prazo. a porta de saida decide o que usar da memória de longo prazo para gerar a saida. a gru e uma versão simplificada da lstm com apenas duas portas.
+move semantics em c++20 transformam copias caras em transferencias baratas essenciais para grandes matrizes
+o uso de constexpr em c++20 permite calculos em tempo de compilacao reduzindo carga computacional
+ranges em c++20 simplificam operacoes em colecoes permitindo composicao declarativa de filtros e transformacoes
+corrotinas em c++20 permitem escrita assincrona mais limpa sem o inferno de callbacks
+mutexes e atomics em c++20 sincronizam acesso a dados compartilhados mas o ideal e evitar compartilhamento
+scripts python automatizam testes de integracao verificando se as saidas do C++ batem com expectativas
+python facilita a visualizacao de dados gerados pelo motor C++ atraves de matplotlib
+python complementa essa abordagem fornecendo ecossistema rico para analise de dados e visualizacao
+rust previne use after free errors garantindo ponteiros pendentes nunca dereferenciados
+rust usa borrow checker prevenindo data races em código concorrente
+os bisavos mcculloch e pitts desenharam o primeiro modelo matematico de neurônio artificial em 1943
+C++ e uma linguagem de programacao focada em controle de memória
+rust tem zero-cost abstractions
+arquitetura event-driven reage a eventos
+event-driven escala bem
+event-driven complica debug
+event-driven exige rastreabilidade
+três problemas dificeis: cache invalidation, naming, off by one
+algoritmo de kruskal constroi arvore geradora minima com arestas baratas.
+algoritmo guloso escolhe a melhor opcao local a cada passo.
+counting sort funciona quando o range de valores e pequeno.
+tabela hash degenera para lista em caso de colisoes massivas.
+thread e a menor unidade de execucao dentro de um processo.
+context switch troca a CPU de uma thread para outra.
+chamada de sistema custa mais que chamada de função comum.
+std bind pre-fixa argumentos de função.
+valgrind e mais lento que sanitizer mas não precisa de flag.
+dna e o livro de receitas que a celula guarda no cofre
