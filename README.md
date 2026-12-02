@@ -406,6 +406,33 @@ disponível; o treino salva o binário e um `config.json` ao lado):
 >
 > Os scripts acima também pressupõem os artefatos de `limpo/` e `holdout/fase6/`.
 
+#### Convenção do encode BPE (C++)
+
+O `BPETokenizer` de `src/embeddings/main_train_eigen.cpp` faz BPE pela
+**ordem de merges inferida dos IDs** do `vocab.json` (menor ID = merge mais
+antigo/maior score), não por *longest match*. O `merges.txt` gerado por
+`train_bpe.py` é apenas a lista de peças, não pares de merge; por isso a ordem
+vem dos IDs.
+
+Essa inferência reproduz o `sentencepiece` para o `vocab.json` atual
+(314/315 linhas com IDs idênticos no holdout; 3916/3917 palavras). **Ela vale
+só para este `vocab.json`.** Se o vocabulário for regenerado, revalidar a
+premissa contra `sp.encode` antes de usar o tokenizador em treino.
+
+**Normalização `²` → `2`:** aceita e documentada. O encode C++ não aplica
+`nmt_nfkc`; `²` não existe no vocab e vira `<unk>`. O SentencePiece normaliza
+`²` para `2`. É o único resíduo de normalização no holdout (`O(n²)`); não
+justifica mudar o vocabulário.
+
+**Maiúsculas acentuadas raras (`Í`, `Â`, `Ç`, `È`, `Ê`, `Ô`, `Õ`, `Ú`):** o
+`.vocab` atual não as contém. A causa é o corpus de treino do BPE:
+`holdout/fase6/treino_50_50.txt` (192 KB) tem **0** ocorrências de `Í`,
+enquanto `treino_final.txt` tem 669. Com `character_coverage=1.0`, um BPE
+treinado no corpus maior as incluiria. **Decisão:** antes do treino, regenerar
+o BPE sobre um corpus que contenha esses caracteres (por exemplo
+`treino_final.txt`) e revalidar a ordem de merges. Até lá, `Í` cai em `<unk>`
+(1 ocorrência no holdout, em "Índia"; o `sentencepiece` também usa o id 0).
+
 ```bash
 cd ~/natacha
 g++ -std=c++17 -O3 -I./src/embeddings -I./src/attention_eigen \

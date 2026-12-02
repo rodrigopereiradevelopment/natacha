@@ -177,3 +177,8 @@ dados/embeddings/holdout/
 dados/embeddings/original/
 dados/embeddings/rascunho/
 dados/embeddings/relatorios/
+
+# Corpora grandes e datasets locais da Fase 6
+dados/embeddings/treino_final.txt
+dados/embeddings/treino_final_50M_antigo.txt
+dados/embeddings/fase6_datasets/
