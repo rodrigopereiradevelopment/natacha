@@ -16,6 +16,9 @@
  *       --vocab dados/embeddings/holdout/fase6/bpe/vocab.json \
  *       --epochs 1 --batch 8 --lr 1e-3 --max-tokens 1000000
  *
+ * Checkpoint periodico atomico (a cada 2 milhoes de tokens):
+ *   ./main_train_eigen ... --save-pesos saida.bin --save-every 2000000
+ *
  * Uso (avaliação no holdout, sem treinar):
  *   ./main_train_eigen --eval-only \
  *       --holdout dados/embeddings/holdout/fase6/holdout.txt \
@@ -30,11 +33,15 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <random>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
 #include <chrono>
+
+#include <unistd.h>
 
 #include <Eigen/Dense>
 #include "attention_eigen.hpp"
@@ -650,13 +657,9 @@ struct Model {
     // ========================================================================
     // Salvamento de pesos (state_dict binario) para o chat_cli
     // ========================================================================
-    void save_pesos(const std::string& caminho) const {
-        std::ofstream out(caminho, std::ios::binary);
-        if (!out) {
-            std::cerr << "ERRO: nao conseguiu abrir " << caminho << " para escrita." << std::endl;
-            return;
-        }
-
+    // Serializa o estado NATC v1 no stream informado. Retorna false se
+    // qualquer escrita falhar. O chamador e responsavel por flush/fechamento.
+    bool serialize_pesos(std::ostream& out) const {
         auto write_mat = [&](const MatrixXd& m) {
             int32_t rows = m.rows(), cols = m.cols();
             out.write(reinterpret_cast<const char*>(&rows), sizeof(rows));
@@ -709,21 +712,138 @@ struct Model {
             write_vec(blk.ln2.g); write_vec(blk.ln2.beta);
         }
 
+        return out.good();
+    }
+
+    std::string config_json_string() const {
+        std::ostringstream os;
+        os << std::setw(2) << json{
+            {"vocab_size", vocab},
+            {"dim", dim},
+            {"layers", layers},
+            {"max_seq", max_seq}
+        } << std::endl;
+        return os.str();
+    }
+
+    bool save_pesos(const std::string& caminho) const {
+        std::ofstream out(caminho, std::ios::binary);
+        if (!out) {
+            std::cerr << "ERRO: nao conseguiu abrir " << caminho << " para escrita." << std::endl;
+            return false;
+        }
+
+        if (!serialize_pesos(out)) {
+            std::cerr << "ERRO: falha ao escrever " << caminho << "." << std::endl;
+            return false;
+        }
+
+        out.flush();
+        if (!out.good()) {
+            std::cerr << "ERRO: falha no flush de " << caminho << "." << std::endl;
+            return false;
+        }
         out.close();
+        if (out.fail()) {
+            std::cerr << "ERRO: falha ao fechar " << caminho << "." << std::endl;
+            return false;
+        }
         std::cout << "Pesos salvos (binario) em: " << caminho << std::endl;
 
         // Salvar config.json para o chat saber as dimensoes antes de ler o binario
         std::string config_path = caminho + ".json";
         std::ofstream cfg(config_path);
-        if (cfg) {
-            cfg << std::setw(2) << json{
-                {"vocab_size", vocab},
-                {"dim", dim},
-                {"layers", layers},
-                {"max_seq", max_seq}
-            } << std::endl;
-            std::cout << "Config salvo em: " << config_path << std::endl;
+        if (!cfg) {
+            std::cerr << "ERRO: nao conseguiu abrir " << config_path
+                      << " para escrita." << std::endl;
+            return false;
         }
+        cfg << config_json_string();
+        cfg.flush();
+        if (!cfg.good()) {
+            std::cerr << "ERRO: falha ao escrever " << config_path << "." << std::endl;
+            return false;
+        }
+        cfg.close();
+        if (cfg.fail()) {
+            std::cerr << "ERRO: falha ao fechar " << config_path << "." << std::endl;
+            return false;
+        }
+        std::cout << "Config salvo em: " << config_path << std::endl;
+        return true;
+    }
+
+    // Checkpoint periodico: grava .bin e .json em arquivos temporarios no
+    // mesmo diretorio e so entao renomeia ambos para os caminhos finais.
+    bool save_pesos_atomic(const std::string& caminho) const {
+        const std::string pid = std::to_string(static_cast<long long>(::getpid()));
+        const std::string config_path = caminho + ".json";
+        const std::string tmp_bin = caminho + ".tmp." + pid;
+        const std::string tmp_json = config_path + ".tmp." + pid;
+
+        auto remover_tmp = [&]() {
+            std::error_code ec;
+            std::filesystem::remove(tmp_bin, ec);
+            ec.clear();
+            std::filesystem::remove(tmp_json, ec);
+        };
+        auto falhar = [&](const std::string& msg) {
+            std::cerr << "ERRO: checkpoint: " << msg << std::endl;
+            remover_tmp();
+            return false;
+        };
+
+        {
+            std::ofstream out(tmp_bin, std::ios::binary | std::ios::trunc);
+            if (!out) {
+                return falhar("nao conseguiu abrir " + tmp_bin + " para escrita");
+            }
+            if (!serialize_pesos(out)) {
+                return falhar("falha ao escrever " + tmp_bin);
+            }
+            out.flush();
+            if (!out.good()) {
+                return falhar("falha no flush de " + tmp_bin);
+            }
+            out.close();
+            if (out.fail()) {
+                return falhar("falha ao fechar " + tmp_bin);
+            }
+        }
+
+        {
+            std::ofstream cfg(tmp_json, std::ios::trunc);
+            if (!cfg) {
+                return falhar("nao conseguiu abrir " + tmp_json + " para escrita");
+            }
+            cfg << config_json_string();
+            cfg.flush();
+            if (!cfg.good()) {
+                return falhar("falha ao escrever " + tmp_json);
+            }
+            cfg.close();
+            if (cfg.fail()) {
+                return falhar("falha ao fechar " + tmp_json);
+            }
+        }
+
+        // Renomeia o binario primeiro e o config depois. Se o segundo rename
+        // falhar, o checkpoint final pode existir sozinho, mas as dimensoes do
+        // config sao as mesmas em todo checkpoint; nesse caso o erro e fatal.
+        std::error_code ec;
+        std::filesystem::rename(tmp_bin, caminho, ec);
+        if (ec) {
+            return falhar("falha ao renomear " + tmp_bin + " -> " + caminho +
+                          ": " + ec.message());
+        }
+        ec.clear();
+        std::filesystem::rename(tmp_json, config_path, ec);
+        if (ec) {
+            return falhar("falha ao renomear " + tmp_json + " -> " + config_path +
+                          ": " + ec.message());
+        }
+
+        return true;
     }
 
     // Tamanho exato do estado NATC v1 para esta arquitetura.
@@ -926,6 +1046,7 @@ int main(int argc, char** argv) {
     std::string pesos_path = "dados/embeddings/output_pesos.json";
     int epochs = 1, batch = 8, max_seq = 128;
     long max_tokens = 1000000;
+    long save_every = 0;
     float lr = 1e-3f;
     bool eval_only = false;
     bool pesos_explicit = false;
@@ -937,6 +1058,28 @@ int main(int argc, char** argv) {
         if (a == "--init-pesos" && i + 1 >= argc) {
             std::cerr << "ERRO: --init-pesos exige um caminho de pesos." << std::endl;
             return 2;
+        }
+        if (a == "--save-every" && i + 1 >= argc) {
+            std::cerr << "ERRO: --save-every exige um numero de tokens." << std::endl;
+            return 2;
+        }
+        if (a == "--save-every" && i + 1 < argc) {
+            const std::string valor = argv[++i];
+            try {
+                size_t pos = 0;
+                const long long v = std::stoll(valor, &pos);
+                if (pos != valor.size() || v < 0 ||
+                    v > static_cast<long long>(std::numeric_limits<long>::max())) {
+                    std::cerr << "ERRO: --save-every exige um inteiro nao negativo: "
+                              << valor << std::endl;
+                    return 2;
+                }
+                save_every = static_cast<long>(v);
+            } catch (const std::exception&) {
+                std::cerr << "ERRO: --save-every exige um inteiro nao negativo: "
+                          << valor << std::endl;
+                return 2;
+            }
         }
         if (a == "--treino" && i + 1 < argc) treino = argv[++i];
         else if (a == "--vocab" && i + 1 < argc) vocab = argv[++i];
@@ -953,6 +1096,15 @@ int main(int argc, char** argv) {
         else if (a == "--max-tokens" && i + 1 < argc) max_tokens = std::stol(argv[++i]);
         else if (a == "--save-pesos" && i + 1 < argc) save_pesos_path = argv[++i];
         else if (a == "--eval-only" || a == "--avaliar") eval_only = true;
+    }
+
+    if (save_every > 0 && !eval_only && save_pesos_path.empty()) {
+        std::cerr << "ERRO: --save-every exige --save-pesos (destino dos "
+                     "checkpoints)." << std::endl;
+        return 2;
+    }
+    if (save_every > 0 && eval_only) {
+        std::cerr << "AVISO: --save-every ignorado em --eval-only." << std::endl;
     }
 
     if (!init_pesos_path.empty() && eval_only) {
@@ -1079,6 +1231,7 @@ int main(int argc, char** argv) {
 
     long gtok = 0;
     int step = 0;
+    long next_save_tok = save_every;
     for (int ep = 1; ep <= epochs && gtok < max_tokens; ++ep) {
         double eloss = 0;
         int cnt = 0;
@@ -1095,6 +1248,24 @@ int main(int argc, char** argv) {
             if (cnt % 100 == 0)
                 std::cout << "  tok=" << gtok << " loss=" << std::setprecision(4)
                           << eloss / cnt << "\n";
+            if (save_every > 0 && gtok >= next_save_tok) {
+                std::cout << "[checkpoint] tok=" << gtok << " salvando em: "
+                          << save_pesos_path << "\n";
+                if (!model.save_pesos_atomic(save_pesos_path)) {
+                    std::cerr << "ERRO: falha no salvamento periodico em tok="
+                              << gtok << "; encerrando." << std::endl;
+                    return 1;
+                }
+                std::cout << "[checkpoint] tok=" << gtok << " salvo: "
+                          << save_pesos_path << "\n";
+                while (next_save_tok <= gtok) {
+                    if (next_save_tok > std::numeric_limits<long>::max() - save_every) {
+                        next_save_tok = 0;
+                        break;
+                    }
+                    next_save_tok += save_every;
+                }
+            }
         }
         auto en = std::chrono::steady_clock::now();
         double secs = std::chrono::duration<double>(en - st).count();
@@ -1116,7 +1287,11 @@ int main(int argc, char** argv) {
     }
 
     if (!save_pesos_path.empty()) {
-        model.save_pesos(save_pesos_path);
+        if (!model.save_pesos(save_pesos_path)) {
+            std::cerr << "ERRO: falha ao salvar os pesos finais em "
+                      << save_pesos_path << std::endl;
+            return 1;
+        }
     }
 
     return 0;
