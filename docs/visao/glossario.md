@@ -4,7 +4,7 @@ Documento de Referência Terminológica
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
 Versão: 2.1 | Data: Novembro/2026
-Documento canônico relacionado: REQUISITOS.md v3.1
+Documento canônico relacionado: REQUISITOS.md v3.2
 
 ---
 
@@ -242,7 +242,7 @@ Attention (Self-Attention)
 Mecanismo que permite ao modelo focar em partes importantes da entrada, ponderando relevância. Operação matricial nativa.
 
 Transformer
-Arquitetura baseada em Self-Attention. Processa tudo em paralelo (diferente de RNN). Base dos LLMs modernos (GPT, BERT, etc.).
+Arquitetura baseada em Self-Attention. Processa tudo em paralelo (diferente de RNN). Base dos LLMs modernos (GPT, BERT, etc.). A Fase 6 da Natacha fechou o pipeline do Transformer com 4 blocos e `dim=256`; a qualidade de geração ainda é escopo da Fase 7.
 
 LLM (Large Language Model)
 Modelo de linguagem de grande escala. Gera texto, prediz próxima palavra, entende contexto. A Natacha visa escalar até se tornar uma LLM.
@@ -264,7 +264,7 @@ Camada da rede que processa a saída da atenção. Composta por duas transforma�
 8. EMBEDDINGS E LINGUAGEM
 
 Embedding
-Representação vetorial de uma palavra (ou token). Captura significado semântico. Palavras com contextos similares ficam próximas no espaço vetorial. (A Natacha usa dimensão d=64.)
+Representação vetorial de uma palavra (ou token). Captura significado semântico. Palavras com contextos similares ficam próximas no espaço vetorial. (Os embeddings da Natacha usam d=64; o Transformer da Fase 6 usa `dim=256`.)
 
 Word2Vec
 Família de algoritmos (Skip-gram, CBOW) que aprende embeddings a partir de um corpus.

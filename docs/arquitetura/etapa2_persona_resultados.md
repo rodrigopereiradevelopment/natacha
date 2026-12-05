@@ -26,3 +26,14 @@ Params: --epochs 1 --batch 32 --lr 3e-4 --max-seq 128 --max-tokens 54000
 - Uma semente na montagem dos corpora mistos, com shuf para ordem.
 - Holdouts de 157 linhas (persona) e 1.500 linhas (geral).
 - Geracao ainda incoerente; artefatos (.bin, corpora, logs) fora do Git.
+
+## Localização dos artefatos
+
+Os `.bin` desta etapa ficam fora do Git, em
+`/home/rodrigo/natacha_artefatos/fase6_pretreino_escala/` (base
+`pretreino_gigaverbo_15M.bin`, `pretreino_gigaverbo_50M.bin`) e em
+`/home/rodrigo/natacha_artefatos/fase6_pretreino_escala/experimentos/`
+(`ft_*_15M_54k*.bin` e `ft_misto30_50M_54k_shuf7.bin`). O chat carrega esses
+arquivos diretamente via `--pesos`; o formato é NATC v1 (`0x4E415443`, versão 1).
+A geração continua incoerente e não é usada como critério de qualidade nesta
+etapa.

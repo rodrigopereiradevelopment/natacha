@@ -109,6 +109,70 @@ A implementação utiliza ICU para:
 
 A remoção de acentos é opcional e não deve ser confundida com o comportamento padrão do treinamento v38.
 
+## BPE v2 (Fase 6 / Transformer)
+
+O pipeline do Transformer usa um tokenizador **BPE v2**, separado do
+`Tokenizer` ICU descrito acima. A implementação de referência está em
+`src/embeddings/main_train_eigen.cpp` (`BPETokenizer`) e é espelhada no
+`chat_cli.cpp`.
+
+### Artefatos
+
+| Arquivo | Conteúdo |
+|---|---|
+| `dados/embeddings/holdout/fase6/bpe_v2/vocab.json` | 8000 tokens no formato `{token: id}` |
+| `dados/embeddings/holdout/fase6/bpe_v2/bpe_natacha_v2.model` | modelo SentencePiece de origem |
+| `dados/embeddings/holdout/fase6/bpe_v2/bpe_natacha_v2.vocab` | vocabulário textual |
+| `dados/embeddings/holdout/fase6/bpe_v2/merges.txt` | lista de peças (não pares de merge) |
+| `dados/embeddings/holdout/fase6/bpe_v2/vocab.meta.json` | metadados de treino (corpus, hash, data) |
+
+### Tokens especiais
+
+- `<unk> = 0`
+- `<s> = 1`
+- `</s> = 2`
+- `<pad> = 3`
+
+O chat exige que os quatro existam e que os IDs sejam distintos.
+
+### Marcador de espaço
+
+O BPE v2 usa `▁` (U+2581) como **sufixo** de fim de palavra
+(`treat_whitespace_as_suffix`): `"o"` vira `o▁`, `"de"` vira `de▁`. O marcador
+entra como símbolo normal e participa dos merges.
+
+### Codificação
+
+1. O texto é dividido em palavras por espaços/tabs/quebras de linha.
+2. Cada palavra recebe o sufixo `▁`.
+3. A palavra é quebrada em caracteres UTF-8.
+4. Em cada passo, o par adjacente cuja concatenação existe no `vocab.json` e
+   tem o **menor ID** é fundido.
+5. O resultado é mapeado para IDs; peças ausentes caem em `<unk>`.
+
+A ordem de merges é **inferida dos IDs** do `vocab.json` (menor ID = merge mais
+antigo/maior score), não lida de `merges.txt`. Essa premissa foi validada
+contra o SentencePiece para o vocabulário atual; se o vocabulário for
+regenerado, revalidar antes do treino.
+
+O encode não aplica `nmt_nfkc`: `²` vira `<unk>` (o SentencePiece normalizaria
+para `2`), e maiúsculas acentuadas ausentes do `.vocab` também caem em `<unk>`.
+O encode também não converte para minúsculas nem remove acentos; a normalização
+é responsabilidade do corpus.
+
+### Decodificação
+
+- Remove `<s>`, `</s>`, `<pad>` e `<unk>`.
+- Troca `▁` por espaço.
+- Colapsa espaços repetidos e remove espaço final.
+
+### Validação
+
+- `test_tokenizer`: 33 testes OK.
+- `test_tokenizer_prod`: 22 testes OK.
+- O encode C++ reproduziu o SentencePiece no holdout (314/315 linhas com IDs
+  idênticos; 3916/3917 palavras).
+
 ## Integração com Word2Vec v38
 
 O treinamento original foi realizado em Python com Gensim 4.4.0.

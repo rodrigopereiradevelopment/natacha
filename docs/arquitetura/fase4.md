@@ -3,8 +3,13 @@
 > *"O forward pass já passa pelos dados. Agora vem a parte em que a rede precisa aprender com o erro."*
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 2.1 | Data: Novembro/2026
-Documentos canônicos relacionados: ROADMAP.md v3.1, ARQUITETURA.md v2.1, REQUISITOS.md v3.1, GLOSSARIO.md v2.1
+Versão: 2.2 | Data: Dezembro/2026
+Documentos canônicos relacionados: ROADMAP.md v3.2, ARQUITETURA.md v2.2, REQUISITOS.md v3.2, GLOSSARIO.md v2.1
+
+> Nota de estado (Dezembro/2026): a Fase 4 está concluída e serviu de base para
+> as Fases 5 (Self-Attention) e 6 (pipeline do Transformer). O estado atual
+> consolidado está em `docs/STATUS.md`; este documento permanece como registro
+> da Fase 4.
 
 A Fase 4 implementa uma rede recorrente com células LSTM para processamento de sequências.
 

@@ -44,6 +44,9 @@ Sabe quando você lê: "O gato subiu no telhado, mas ele estava escorregadio"? O
 
 É como se ela fosse a maestrina de uma orquestra: todas as palavras (instrumentos) estão tocando ao mesmo tempo, mas ela sabe exatamente qual precisa se destacar para a música fazer sentido. Ela deixou de ler no escuro e passou a ver o quadro completo.
 
+• Fase 6 (A Conversa no Terminal):
+Na Fase 6, a Natacha juntou as peças num Transformer completo, aprendeu a guardar e recarregar o que treinou num arquivo próprio (NATC) e ganhou um chat para conversar no terminal. Ela já consegue treinar, carregar os pesos e gerar respostas — mas as frases ainda saem confusas. Fechar o "encanamento" foi uma conquista; fazer a conversa ficar boa é o próximo passo.
+
 
 ---
 

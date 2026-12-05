@@ -556,8 +556,12 @@ perplexidade de um **bigrama add-1** avaliado no holdout pelo script
 `scripts/treino/validar_holdout_fase6.py` (Python, não o modelo C++). O mesmo
 script treina Word2Vec (`d=64`, `epochs=5`) com **1.529 tokens** de vocabulário e
 mede **16,1% de OOV** no holdout. Nenhum dos dois números descreve a perplexidade
-do Transformer em C++ (`main_train_eigen`), que ainda não tem avaliação de
-perplexidade no holdout.
+do Transformer em C++ (`main_train_eigen`). O Transformer C++ passou a ter
+avaliação de perplexidade no holdout (`--eval-only`) e treinos de escala na
+Fase 6; os números e hashes estão em
+`docs/arquitetura/experimentos.md` e `docs/arquitetura/etapa2_persona_resultados.md`.
+A geração continua incoerente — o pipeline está fechado, a qualidade de diálogo
+não.
 
 ## 9. Próximo passo
 
@@ -568,6 +572,12 @@ perplexidade no holdout.
 
 O bloco TinyLlama foi decidido em 2026-11-21: aproveitar depois, no grupo de
 licenças (seção 6).
+
+**Nota (Dezembro/2026):** o pipeline do Transformer C++ foi validado em escala
+com `treino_final.txt` e os artefatos registrados em
+`docs/arquitetura/experimentos.md`. O sampler 50/50 descrito nesta seção
+permanece como material de referência da fase 6; a qualidade de geração ainda
+não foi atingida.
 
 ## 10. GigaVerbo — amostra de língua geral (2026-11-21)
 

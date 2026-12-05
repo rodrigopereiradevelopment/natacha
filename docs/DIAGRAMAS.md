@@ -7,6 +7,12 @@ Este documento centraliza os diagramas de arquitetura do projeto Natacha. Todos 
 Os diagramas podem ser visualizados diretamente no GitHub, no VS Code (extensão Mermaid) ou em [mermaid.live](https://mermaid.live).
 
 
+> **Escopo (Dezembro/2026):** os diagramas de classes deste documento descrevem
+> o núcleo neural da Fase 4 (RNN/LSTM). O pipeline atual — Fase 6, com
+> Transformer, NATC v1 e chat de terminal — está registrado em
+> `docs/STATUS.md` e `docs/arquitetura/experimentos.md`.
+
+
 ## 1. Diagrama de Classes (Núcleo Neural)
 
 

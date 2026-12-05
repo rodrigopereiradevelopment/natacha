@@ -20,6 +20,9 @@
 ![Fase 3](https://img.shields.io/badge/Fase%203-Embeddings%20%E2%9C%85-brightgreen)
 ![Fase 4.1](https://img.shields.io/badge/Fase%204.1-LSTM%20Forward%20%E2%9C%85-brightgreen)
 ![Fase 4.2](https://img.shields.io/badge/Fase%204.2-LSTM%20Treinada%20%E2%9C%85-brightgreen)
+![Fase 5](https://img.shields.io/badge/Fase%205-Self--Attention%20%E2%9C%85-brightgreen)
+![Fase 6](https://img.shields.io/badge/Fase%206-Pipeline%20Transformer%20%E2%9C%85-brightgreen)
+![Chat](https://img.shields.io/badge/Chat-NATC%20v1%20%2B%20BPE%20v2-blue)
 ![Corpus](https://img.shields.io/badge/Corpus-10.7M%20tokens-blue)
 ![Vocabulário](https://img.shields.io/badge/Vocab-72.075%20palavras-blue)
 ![Embeddings](https://img.shields.io/badge/Embeddings-64d-blue)
@@ -100,16 +103,20 @@ A personalidade é uma direção de projeto, não uma alegação de consciência
 
 ## 📊 Estado atual do projeto
 
-**Referência dos números abaixo:** experimentos registrados em novembro de 2026. Confira os arquivos de documentação e os logs do repositório para acompanhar mudanças posteriores.
+**Referência dos números abaixo:** experimentos registrados entre novembro e dezembro de 2026. Confira os arquivos de documentação e os logs do repositório para acompanhar mudanças posteriores.
 
 | Métrica | Estado registrado |
 |---|---|
 | **Corpus v39** | 10,7 milhões de tokens (Natacha + GigaVerbo filtrado) |
-| **Vocabulário** | 72.075 palavras |
+| **Vocabulário (embeddings)** | 72.075 palavras |
+| **Vocabulário BPE v2** | 8000 tokens (Transformer) |
 | **Dimensão dos embeddings** | 64 |
 | **Word2Vec** | Skip-gram com Negative Sampling |
-| **Fase mais recente concluída** | Fase 4.2 — LSTM Treinada com BPTT (Perplexidade 176.7) |
-| **Trabalho atual** | Fase 5 — Self-Attention (Planejada) |
+| **Fase mais recente concluída** | Fase 6 — pipeline do Transformer completo (treino, checkpoints e inferência) |
+| **Chat de terminal** | `./chat_cli` e alvo CMake `natacha_chat`; leitura direta NATC v1 + BPE v2 |
+| **Trabalho atual** | Qualidade de geração (Fase 7); paralelismo CPU adiado por limite térmico |
+
+A Fase 6 está fechada **como pipeline**: o modelo treina, salva e recarrega no formato binário NATC v1, e o chat executa a geração autoregressiva. A geração ainda não forma diálogo coerente; melhorar isso é escopo da Fase 7, não um item concluído.
 
 O corpus passou por diferentes versões e experimentos. Nem todo texto melhora um modelo só por ser texto — descoberta aparentemente óbvia que ainda precisa ser lembrada sempre que alguém sugere "joga mais dados aí".
 
@@ -205,6 +212,16 @@ Saída:  "felix miou na cozinha e natacha pensa ela quarenta e sorriu de uma cas
 
 A rede aprendeu a estrutura local (sujeito + verbo + objeto) e associações da Casa (cozinha=CPU, quarto=Felix). A coerência de longo prazo ainda é limitada pelo tamanho do corpus (32k tokens) e pela dimensão (64d).
 
+### Fase 5 — Self-Attention
+
+Atenção causal, Multi-Head Attention, LayerNorm e FeedForward foram implementados com forward e backward. Os gradientes foram validados por diferença numérica (erro máximo < 1e-9), e o bloco Transformer Pre-Norm passou no teste de overfit.
+
+### Fase 6 — pipeline do Transformer
+
+O modelo completo tem embeddings posicionais, 4 blocos (`dim=256`, `ff=1024`, `max_seq=128`), cabeça de saída sobre 8000 tokens e treino com cross-entropy. O pipeline grava e lê o formato binário **NATC v1**, aceita `--init-pesos`, salva checkpoints atômicos com `--save-every` e tem inferência no `chat_cli`/`natacha_chat` com BPE v2.
+
+Isso fecha o **pipeline**, não a qualidade: a geração ainda produz sequências incoerentes. Melhorar o diálogo é o trabalho da Fase 7.
+
 ## 🧭 Experimentos com embeddings
 Estes são alguns valores registrados na versão v39:
 
@@ -299,15 +316,15 @@ Fase	Descrição	Estado registrado
 3	Word2Vec Skip-gram, Negative Sampling e persistência	Concluída — v39
 4.1	LSTM — Forward Pass	Concluída
 4.2	LSTM — treinamento com BPTT	Concluída — perplexidade 176.7
-5	Self-Attention	Planejada
-6	Transformer	Planejada
+5	Self-Attention	Concluída — forward e backward validados
+6	Transformer	Pipeline concluído — treino, NATC v1 e chat; geração ainda incoerente
 7	SLM de aproximadamente 10–50 milhões de parâmetros	Planejada
 8	Agente Natacha e integrações	Planejada
 9	Primeira versão do Félix	Planejada
 10	Experimentos com computação quântica	Pesquisa futura
 11	Natacha Mobile, com foco em execução local	Visão futura
 Objetivo técnico imediato
-Implementar a camada de Self-Attention (Fase 5) e preparar a base para o Transformer.
+Melhorar a qualidade de geração sobre o pipeline da Fase 6 e preparar a Fase 7 (SLM). O paralelismo multi-thread em CPU foi adiado nesta etapa: o treino sequencial já atinge 83,0 °C no `Package id 0`, próximo do limite `high = 85,0 °C` da máquina.
 
 Sem pular direto para "vou treinar minha própria superinteligência neste notebook de 16 GB de RAM". Eu gosto de ambição. Gosto ainda mais de planos que cabem na máquina.
 
@@ -373,21 +390,26 @@ g++ -std=c++17 -O2 \
 
 ./natacha_engine_fase4
 
-### Chat e treino do Transformer (C++) — atenção Eigen
+### Chat e treino do Transformer (C++) — NATC v1 + BPE v2
 
-O `chat_cli` conversa no terminal carregando os pesos binários gerados por
-`main_train_eigen` e executando o *forward* do Transformer com atenção 2D em
-Eigen — tudo em C++. Os dois programas são compilados diretamente com `g++` e
-não dependem do alvo `natacha_chat` do CMake.
+O `chat_cli` conversa no terminal carregando **diretamente** os pesos binários
+NATC v1 gerados por `main_train_eigen`, sem depender do antigo
+`output_pesos.json.json`. A inferência usa o *forward* do Transformer com
+atenção 2D em Eigen, tudo em C++17.
+
+- Formato binário: `magic = 0x4E415443` (`NATC`), `version = 1`.
+- Arquitetura registrada: `vocab=8000`, `dim=256`, `layers=4`, `max_seq=128`,
+  `ff=1024`, `58.371.176` bytes.
+- Vocabulário do chat: `dados/embeddings/holdout/fase6/bpe_v2/vocab.json`
+  (8000 tokens, especiais `<unk>=0`, `<s>=1`, `</s>=2`, `<pad>=3`).
+- O loader valida cabeçalho, limites de segurança, dimensões de cada tensor,
+  `gcount()` por leitura e o tamanho exato do arquivo antes de alocar.
 
 Pré-requisitos: Eigen3 em `/usr/include/eigen3` e compilador C++17.
 
-Treinar e salvar os pesos (ajuste `--max-tokens` conforme o corpus e o tempo
-disponível; o treino salva o binário e um `config.json` ao lado):
-
 > **Artefatos locais (não versionados):** o corpus
 > `dados/embeddings/treino_final.txt`, o vocabulário
-> `dados/embeddings/holdout/fase6/bpe/vocab.json` e seus arquivos de origem
+> `dados/embeddings/holdout/fase6/bpe_v2/vocab.json` e seus arquivos de origem
 > (`dados/embeddings/limpo/`, `dados/embeddings/holdout/`) ficam fora do git por
 > serem grandes ou derivados. Num clone recém-feito eles não existem; para
 > reproduzir o comando abaixo, gere-os primeiro:
@@ -408,16 +430,20 @@ disponível; o treino salva o binário e um `config.json` ao lado):
 
 #### Convenção do encode BPE (C++)
 
-O `BPETokenizer` de `src/embeddings/main_train_eigen.cpp` faz BPE pela
-**ordem de merges inferida dos IDs** do `vocab.json` (menor ID = merge mais
-antigo/maior score), não por *longest match*. O `merges.txt` gerado por
-`train_bpe.py` é apenas a lista de peças, não pares de merge; por isso a ordem
-vem dos IDs.
+O `BPETokenizer` de `src/embeddings/main_train_eigen.cpp` e o tokenizador do
+`chat_cli.cpp` fazem BPE pela **ordem de merges inferida dos IDs** do
+`vocab.json` (menor ID = merge mais antigo/maior score), não por *longest
+match*. O `merges.txt` gerado por `train_bpe.py` é apenas a lista de peças, não
+pares de merge; por isso a ordem vem dos IDs.
 
 Essa inferência reproduz o `sentencepiece` para o `vocab.json` atual
 (314/315 linhas com IDs idênticos no holdout; 3916/3917 palavras). **Ela vale
 só para este `vocab.json`.** Se o vocabulário for regenerado, revalidar a
 premissa contra `sp.encode` antes de usar o tokenizador em treino.
+
+**Marcador de espaço:** o BPE v2 usa `▁` (U+2581) como **sufixo** de fim de
+palavra (`o▁`, `de▁`). A decodificação troca o marcador por espaço e remove
+`<s>`, `</s>`, `<unk>` e `<pad>`.
 
 **Normalização `²` → `2`:** aceita e documentada. O encode C++ não aplica
 `nmt_nfkc`; `²` não existe no vocab e vira `<unk>`. O SentencePiece normaliza
@@ -433,6 +459,8 @@ o BPE sobre um corpus que contenha esses caracteres (por exemplo
 `treino_final.txt`) e revalidar a ordem de merges. Até lá, `Í` cai em `<unk>`
 (1 ocorrência no holdout, em "Índia"; o `sentencepiece` também usa o id 0).
 
+#### Compilar e treinar
+
 ```bash
 cd ~/natacha
 g++ -std=c++17 -O3 -I./src/embeddings -I./src/attention_eigen \
@@ -443,33 +471,99 @@ g++ -std=c++17 -O3 -I./src/embeddings -I./src/attention_eigen \
 
 ./main_train_eigen \
     --treino dados/embeddings/treino_final.txt \
-    --vocab dados/embeddings/holdout/fase6/bpe/vocab.json \
+    --vocab dados/embeddings/holdout/fase6/bpe_v2/vocab.json \
     --epochs 1 --batch 32 --lr 3e-4 --max-tokens 100000 \
     --save-pesos dados/embeddings/output_pesos.json
 ```
 
-Conversar (carrega `dados/embeddings/output_pesos.json` e o config gerado ao
-lado com o nome literal `dados/embeddings/output_pesos.json.json` — o código
-acrescenta `.json` ao caminho passado em `--save-pesos` —, além do vocabulário
-BPE):
+Flags de treino relevantes:
+
+| Flag | Efeito |
+|---|---|
+| `--vocab ARQUIVO.json` | vocabulário BPE explícito |
+| `--init-pesos ARQUIVO.bin` | inicia o treino a partir de um checkpoint NATC (exige o `.bin.json` ao lado; incompatível com `--pesos`, `--eval-only` e com o mesmo caminho de `--save-pesos`) |
+| `--save-pesos ARQUIVO` | grava o `.bin` final e o `.json` de configuração ao lado |
+| `--save-every N` | salva checkpoint a cada `N` tokens; exige `--save-pesos`; `0` desliga; ignorado em `--eval-only` |
+| `--eval-only` / `--avaliar` | só avalia no `--holdout`, sem treinar |
+
+O salvamento periódico usa arquivos temporários no mesmo diretório e renomeia
+o `.bin` antes do `.json`, para não deixar um par consistente pela metade.
+
+#### Compilar e conversar
+
+Via `g++` (testado com g++ 13.3):
 
 ```bash
 cd ~/natacha
-g++ -std=c++17 -O3 -I./src/embeddings -I./src/attention_eigen \
-    -I/usr/include/eigen3 \
-    chat_cli.cpp src/attention_eigen/attention_eigen.cpp \
-    -o chat_cli -lpthread
+g++ -std=c++17 -O3 -I. -I./src/embeddings -I/usr/include/eigen3 \
+    chat_cli.cpp -o chat_cli -lpthread
 
-./chat_cli
+./chat_cli \
+    --pesos /home/rodrigo/natacha_artefatos/fase6_encadeamento_smoke/ft_encadeado.bin \
+    --vocab dados/embeddings/holdout/fase6/bpe_v2/vocab.json \
+    --max-tokens 40 --temp 0.8 --top-k 40 --seed 42
 ```
 
-Comandos dentro do chat: `sair`, `ajuda`, `limpar` (zera o contexto),
-`temperatura X` e `debug`.
+Via CMake (alvo oficial, testado com CMake 3.28):
 
-**Estado registrado (2026-11-22):** um treino de 100.000 tokens rodou de ponta a
-ponta, com a loss de treino caindo de 8,68 para 5,76. A geração ainda produz
-muitos tokens `<unk>` e não forma frases coerentes. É o registro do estado atual;
-nenhuma conclusão de qualidade é tirada daqui.
+```bash
+cmake -B build -S .
+cmake --build build --target natacha_chat
+
+./build/natacha_chat --pesos /home/rodrigo/natacha_artefatos/fase6_pretreino_escala/pretreino_gigaverbo_15M.bin
+```
+
+Flags do chat:
+
+| Flag | Padrão | Efeito |
+|---|---|---|
+| `--pesos ARQUIVO.bin` | procura em `dados/embeddings/` | checkpoint NATC v1 |
+| `--vocab ARQUIVO.json` | `holdout/fase6/bpe_v2/vocab.json` | vocabulário BPE |
+| `--max-tokens N` | `40` | máximo de tokens gerados por resposta |
+| `--temp T` | `0.8` | temperatura (faixa `0.1`–`2.0`) |
+| `--top-k K` | `40` | corte top-k; `0` desliga |
+| `--seed S` | `42` | semente do gerador |
+| `-h`, `--help` | — | ajuda e saída `0` |
+
+Comandos dentro do chat: `ajuda`/`help`, `sair`/`exit`/`quit`, `limpar`/`clear`,
+`temperatura [X]` e `debug`. O banner ASCII respeita `NO_COLOR` e `isatty`. O
+contexto é truncado para caber em `max_seq` reservando espaço para a geração, e
+a entrada aceita no máximo 2048 caracteres por linha; o histórico fica limitado
+a 4096 tokens. EOF (`Ctrl+D`) e `Ctrl+C` encerram com `exit 0`.
+
+#### Onde ficam os artefatos de pesos
+
+Os checkpoints `.bin` são grandes e ficam **fora do repositório Git**, em
+`/home/rodrigo/natacha_artefatos/`. Use `--pesos` para apontar o chat para eles:
+
+| Caminho | Origem |
+|---|---|
+| `fase6_encadeamento_smoke/ft_encadeado.bin` | fine-tune encadeado com `--init-pesos` |
+| `fase6_encadeamento_smoke/ft_do_zero.bin` | fine-tune do zero |
+| `fase6_pipeline_3_4M/pretreino_geral_1epoca_pesos.bin` | pré-treino intermediário de 1 época |
+| `fase6_pretreino_escala/pretreino_gigaverbo_15M.bin` | pré-treino GigaVerbo 15M |
+| `fase6_pretreino_escala/pretreino_gigaverbo_50M.bin` | pré-treino GigaVerbo 50M |
+| `fase6_pretreino_escala/experimentos/ft_misto30_50M_54k_shuf7.bin` | fine-tune misto sobre a base 50M (`shuf7`) |
+
+#### Fechamento da Fase 6 (chat e validação)
+
+- Compilação limpa por `g++` 13.3 e pelo alvo CMake `natacha_chat`: `exit 0`.
+- `--help` e comandos: `exit 0`; flag ou parâmetro inválido: `exit 2`.
+- Pesos ausentes, truncados, não-NATC ou com vocabulário incompatível: `exit 1`,
+  sem alocação com base em cabeçalho inválido.
+- Linhas de 2000 e 3000 caracteres, EOF e `Ctrl+C`: tratadas; `exit 0`.
+- Geração exercitada com os seis `.bin` acima: todos carregaram e geraram
+  (`exit 0`). As saídas continuam incoerentes; nenhuma conclusão de qualidade é
+  tirada daqui.
+- O treino é sequencial (1 thread). O benchmark térmico registrou **83,0 °C** no
+  `Package id 0`, próximo do limite `high = 85,0 °C` da máquina. Por isso o
+  paralelismo multi-thread em CPU foi **adiado nesta etapa**, em favor do fluxo
+  de inferência via terminal.
+
+**Estado registrado:** o pipeline da Fase 6 está fechado; a qualidade de
+diálogo ainda não. Um treino de 100.000 tokens rodou de ponta a ponta, com a
+loss de treino caindo de 8,68 para 5,76, e a geração segue produzindo sequências
+incoerentes. É o registro do estado atual.
 
 Dica da casa: antes de compilar, confira git status. Antes de treinar, confira os caminhos. Antes de culpar o compilador, leia a mensagem de erro inteira. Sim, inteira. Eu também queria que fosse só apertar Enter.
 
@@ -496,7 +590,7 @@ natacha/
 │       └── relatorios/      # Auditoria pequena — versionada
 ├── pessoal/                 # RECORDAÇÃO PESSOAL — fora do git
 │   └── galeria/             # Imagens afetivas da Casa da Natacha
-├── chat_cli.cpp             # Chat de terminal (Fases 4/5)
+├── chat_cli.cpp             # Chat de terminal — NATC v1 + BPE v2 (alvo natacha_chat)
 └── CMakeLists.txt
 ```
 

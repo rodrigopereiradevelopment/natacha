@@ -3,8 +3,8 @@ ROADMAP — PROJETO NATACHA
 "Neurônio por neurônio, até o infinito."
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 3.1 | Data: Novembro/2026
-Documentos canônicos relacionados: REQUISITOS.md v3.1, ARQUITETURA.md v2.1, GLOSSARIO.md v2.1, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, PLANO_50K_TOKENS.md, REFERENCIAS.md v1.0
+Versão: 3.2 | Data: Dezembro/2026
+Documentos canônicos relacionados: REQUISITOS.md v3.2, ARQUITETURA.md v2.2, GLOSSARIO.md v2.1, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, PLANO_50K_TOKENS.md, REFERENCIAS.md v1.0
 
 ---
 
@@ -184,11 +184,13 @@ Objetivo: construir bloco funcional de Transformer completo.
 ✅ Forward pass completo
 ✅ Backward completo (conexões residuais encadeadas)
 ✅ Teste de overfit do bloco (perda 35,75 → 0,0007; redução de 99,99%)
-☐ Embeddings posicionais
-☐ Cabeça de saída (vocabulário) + função de perda
-☐ Loop de treino no corpus e geração autoregressiva
+✅ Embeddings posicionais
+✅ Cabeça de saída (vocabulário) + função de perda
+✅ Loop de treino no corpus e geração autoregressiva
+✅ Formato binário NATC v1 (`magic 0x4E415443`, `version 1`) com `--init-pesos` e checkpoints atômicos (`--save-every`)
+✅ Chat de terminal (`chat_cli.cpp` / alvo `natacha_chat`) lendo NATC v1 e BPE v2
 
-Critério de conclusão: forward pass completo validado; bloco treinável de ponta a ponta.
+Critério de conclusão: pipeline treinável e inferível de ponta a ponta — CONCLUÍDO. A qualidade de diálogo ainda é limitada e fica para a Fase 7; o paralelismo multi-thread em CPU foi adiado pelo limite térmico de 83,0 °C (`high = 85,0 °C`).
 
 Referência: RF-34 em REQUISITOS.md.
 
@@ -405,7 +407,7 @@ Objetivo: defender o TCC com o sistema funcional na fase clássica (sem dependê
 Critério Referência
 Trilha Neural concluída até Fase 7 (SLM) ARQUITETURA.md, Seção 3
 Trilha de Produto concluída até Fase E (Integrações) Este documento, Seção 4
-REQUISITOS com rastreabilidade completa REQUISITOS.md v3.1
+REQUISITOS com rastreabilidade completa REQUISITOS.md v3.2
 Cobertura de testes ≥ 80% nos módulos neurais RNF-08
 Latência do chat < 2s RNF-01
 Latência do Event Bus < 10ms RNF-02
@@ -440,6 +442,11 @@ Abr/2028+ Fases 8–10 + Fase F Escala, Sótão Quântico, VCS
 
 Nota: o calendário é aspiracional. A faculdade tem prioridade (ver 6.2).
 
+Nota de execução (Dezembro/2026): as Fases 5 e 6 foram concluídas **antes** do
+calendário original — a Fase 5 com a atenção validada e a Fase 6 como pipeline
+completo (treino + NATC v1 + chat). A qualidade de geração ainda é limitada e
+passa a ser o foco da Fase 7.
+
 6.2 Semanal
 
 Dia Foco
@@ -452,26 +459,33 @@ Total: ~2 dias por semana dedicados ao projeto.
 
 ---
 
-7. ESTADO ATUAL (Novembro/2026)
+7. ESTADO ATUAL (Dezembro/2026)
 
 7.1 O que está pronto
 
 · ✅ Documentação canônica completa (REQUISITOS.md, GLOSSARIO.md, ARQUITETURA.md, CASA.md, FELIX.md, QUANTUM_THEORY.md, INTEGRACOES.md, PERSONALIDADE.md, REFERENCIAS.md)
-· ✅ Trilha Neural concluída até a Fase 4 (Word Embeddings v39 + LSTM treinada com BPTT)
+· ✅ Trilha Neural concluída até a Fase 6 como pipeline (Word Embeddings v39, LSTM com BPTT, Self-Attention e Transformer)
 · ✅ Corpus de embeddings v39: 10,7 milhões de tokens, 72.075 palavras, 64 dimensões
 · ✅ Fase 4.1 (forward pass) e Fase 4.2 (BPTT) concluídas — perplexidade 884,5 → 176,7
+· ✅ Fase 5 concluída — Self-Attention, MHA, LayerNorm e FeedForward com backward validado por gradiente numérico
+· ✅ Fase 6 fechada como pipeline — modelo completo, treino, `--init-pesos`, checkpoints atômicos e inferência via `chat_cli`/`natacha_chat`
+· ✅ Chat de terminal em C++17 com leitura direta NATC v1, BPE v2, banner e validação de entrada
 · ✅ Félix documentado (implementação pendente)
 · ✅ Casa documentada (implementação pendente)
 
 7.2 O que está em andamento
 
-· 🚧 Fase 6: Transformer — bloco Pre-Norm concluído; falta o modelo completo (posicional, head e treino)
+· 🚧 Qualidade de geração: o pipeline treina e gera, mas as respostas ainda são incoerentes. É o foco da Fase 7 (SLM).
 
 7.3 Próximo passo imediato
 
-Foco atual: Fase 6 — montar o modelo completo sobre o bloco já validado (embeddings posicionais, cabeça de saída e loop de treino).
+Foco atual: melhorar a qualidade de geração sobre o pipeline da Fase 6 e preparar a Fase 7 (SLM de 10M–50M parâmetros).
 
-Meta paralela: normalizar o corpus em `original/ → limpo/ → acentuado/` e preparar o vocabulário do Transformer.
+Meta paralela: normalizar o corpus em `original/ → limpo/ → acentuado/` e revisar o vocabulário BPE v2.
+
+7.4 Decisão de infraestrutura — paralelismo CPU
+
+O `main_train_eigen` executa o treino de forma sequencial (1 thread). O benchmark térmico registrou **83,0 °C** no `Package id 0`, próximo do limite `high = 85,0 °C` da máquina. O multi-threading em CPU foi descartado/adiado nesta etapa; o esforço foi redirecionado para o fluxo de inferência via terminal (`chat_cli` / `natacha_chat`).
 
 ---
 
@@ -498,7 +512,7 @@ Nota: esta seção existe apenas para preservar a rastreabilidade de longo prazo
 
 9.1 Documentos internos do projeto
 
-· REQUISITOS.md v3.1 — todos os RFs e RNFs referenciados nas trilhas
+· REQUISITOS.md v3.2 — todos os RFs e RNFs referenciados nas trilhas
 · ARQUITETURA.md v2.1 — Seção 3 (Trilha Neural completa)
 · GLOSSARIO.md v2.1 — termos técnicos
 · CASA.md v2.1 — Fase D
@@ -532,6 +546,7 @@ Versão 3.0 | Outubro/2026
 - Adição da Fase G (Segurança e Sandbox).
 - Adição da FASE Z — Controle Motor e Aprendizado de Dança (Visão de Longo Prazo)
 3.1 Novembro/2026 Revisão de estado: Fase 3 concluída (corpus v39, 10,7M tokens, 72.075 palavras, 64d), Fase 4 concluída (4.1 forward pass + 4.2 BPTT, perplexidade 884,5 → 176,7) e Fase 5 concluída (Self-Attention, MHA, LayerNorm e FeedForward com backward validado por gradiente numérico). Estado Atual: Fase 6 em andamento — bloco Transformer validado por overfit; falta o modelo completo.
+3.2 Dezembro/2026 Fechamento da Fase 6 como pipeline: modelo completo (posicional, cabeça de saída e treino), formato NATC v1, `--init-pesos`, checkpoints atômicos com `--save-every`, chat de terminal reescrito (`chat_cli.cpp` / `natacha_chat`) com BPE v2 e validação de entrada. Geração ainda incoerente (Fase 7). Paralelismo CPU adiado por teto térmico de 83,0 °C (`high = 85,0 °C`).
 
 "Neurônio por neurônio, até o infinito."
 

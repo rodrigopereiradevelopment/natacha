@@ -1,11 +1,16 @@
 # CLAUDE.md — Contexto para Claude
 
 ## Projeto
-Rede neural simples em C++ — neurônio single-layer para XOR.
+Projeto de pesquisa em C++17 que implementa redes neurais do zero. O estado
+atual vai até a **Fase 6 como pipeline**: Transformer completo, treino,
+checkpoints NATC v1 e chat de terminal com BPE v2. A geração ainda é
+incoerente; melhorar a qualidade é escopo da Fase 7.
 
 ## Build
 ```bash
-cmake -B build -S . && cmake --build build
+cmake -B build -S .
+cmake --build build
+cmake --build build --target natacha_chat
 ```
 
 ## Testes
@@ -13,11 +18,34 @@ cmake -B build -S . && cmake --build build
 ctest --test-dir build
 ```
 
+## Chat
+```bash
+./build/natacha_chat --pesos /home/rodrigo/natacha_artefatos/fase6_encadeamento_smoke/ft_encadeado.bin \
+    --vocab dados/embeddings/holdout/fase6/bpe_v2/vocab.json \
+    --max-tokens 40 --temp 0.8 --top-k 40 --seed 42
+```
+
 ## Estrutura
 - `include/natacha/` — Headers
-- `src/core/` — Código-fonte
+- `src/core/` — Neurônio e MLP
+- `src/embeddings/` — Word2Vec, tokenizer, BPE e treino do Transformer
+- `src/rnn/` — LSTM/RNN
+- `src/attention/` — Attention, MHA, LayerNorm, FeedForward e Block
+- `src/attention_eigen/` — Atenção 2D em Eigen
 - `tests/` — Testes unitários
+- `chat_cli.cpp` — Chat de terminal (NATC v1 + BPE v2)
 - `third_party/` — Libs externas
+
+## Estado atual (Dezembro/2026)
+- Fase 5 concluída; Fase 6 fechada como pipeline (treino + NATC v1 + chat).
+- NATC v1: `magic 0x4E415443`, `version 1`, `vocab=8000`, `dim=256`, `layers=4`,
+  `max_seq=128`, `ff=1024`, `58.371.176` bytes.
+- BPE v2: `holdout/fase6/bpe_v2/vocab.json`, 8000 tokens, marcador `▁` como
+  sufixo, especiais `<unk>=0`, `<s>=1`, `</s>=2`, `<pad>=3`.
+- Chat lê o `.bin` diretamente; não depende de `output_pesos.json.json`.
+- Checkpoints `.bin` ficam fora do Git em `/home/rodrigo/natacha_artefatos/`.
+- Treino sequencial (1 thread) atinge 83,0 °C no `Package id 0` (limite
+  `high = 85,0 °C`); multi-threading em CPU adiado nesta etapa.
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence

@@ -64,9 +64,15 @@ de origem e a região de cada uma para auditoria.
 ## Pesos e vetores
 
 `word2vec_v39.json`, `lstm_pesos.json`, `output_pesos.json` e afins **não**
-são versionados: são grandes e regeneráveis pelo treino. O
-`EmbeddingManager` grava um cache binário (`word2vec_v39.json.bin`) ao lado
-do JSON na primeira carga — a inicialização do chat cai de ~12 s para ~0,1 s.
+são versionados: são grandes e regeneráveis pelo treino. O `EmbeddingManager`
+grava um cache binário (`word2vec_v39.json.bin`) ao lado do JSON na primeira
+carga — esse cache acelera o fluxo legado de embeddings (de ~12 s para ~0,1 s
+na inicialização), mas **não** é usado pelo chat da Fase 6.
+
+O chat da Fase 6 (`chat_cli.cpp` / `natacha_chat`) lê diretamente o binário
+**NATC v1** indicado por `--pesos` e o vocabulário **BPE v2**
+(`dados/embeddings/holdout/fase6/bpe_v2/vocab.json`). Os `.bin` ficam fora do
+Git, em `/home/rodrigo/natacha_artefatos/`.
 
 ## Recordação pessoal
 

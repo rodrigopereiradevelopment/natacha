@@ -1,8 +1,8 @@
 ARQUITETURA — PROJETO NATACHA
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 2.1 | Data: Novembro/2026
-Documentos canônicos relacionados: REQUISITOS.md v3.1, ROADMAP.md v3.1, GLOSSARIO.md v2.1, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, REFERENCIAS.md v1.0
+Versão: 2.2 | Data: Dezembro/2026
+Documentos canônicos relacionados: REQUISITOS.md v3.2, ROADMAP.md v3.2, GLOSSARIO.md v2.1, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, REFERENCIAS.md v1.0
 
 ---
 
@@ -129,15 +129,21 @@ FASE 5 — Self-Attention
 · Mecanismo de atenção
 · Query, Key, Value
 · Operação matricial nativa
-· Status: planejada (RF-33)
+· Multi-Head Attention (4 cabeças, d_k = d_model / num_heads)
+· Layer Normalization e Feed-Forward com forward + backward
+· Backward validado por gradiente numérico (erro máximo < 1e-9)
+· Status: concluída (RF-33)
 
 FASE 6 — Transformer
 
 · Multi-Head Attention
 · Feed-Forward Network
-· Add & Norm (residual + layer normalization)
-· Bloco funcional completo
-· Status: planejada (RF-34)
+· Add & Norm (residual + layer normalization, Pre-Norm)
+· Embeddings posicionais e cabeça de saída (vocabulário)
+· Loop de treino, `--init-pesos` e checkpoints atômicos (`--save-every`)
+· Persistência binária NATC v1 e inferência autoregressiva
+· Chat de terminal (`chat_cli.cpp` / `natacha_chat`)
+· Status: concluída como pipeline (RF-34); geração ainda incoerente, qualidade é escopo da Fase 7
 
 FASE 7 — SLM (Small Language Model)
 
@@ -184,7 +190,7 @@ FASE 10 — LLM Completa
 4. STACK TECNOLÓGICO
 
 Camada Tecnologia Justificativa
-Linguagem núcleo C++20 Performance, controle manual de memória, RAII, smart pointers, conceitos e módulos
+Linguagem núcleo C++17 (C++20 no roadmap) Performance, controle manual de memória e RAII; o build atual usa C++17
 Build System CMake Multiplataforma (Linux/Windows), integração com IDEs
 Testes Google Test Framework maduro para C++, cobertura mensurável
 Serialização nlohmann/json Simples, header-only, ideal para persistência de pesos/embeddings
@@ -196,14 +202,15 @@ Frontend (projetos externos) TypeScript (Angular, Next.js) ARCA e EditeCC
 Segurança (projetos externos) Rust Sentinel
 Computação Quântica (futuro) Python + Qiskit Ponte para IBM Quantum
 
-Nota sobre C++17 → C++20: a versão anterior deste documento listava C++17. Optamos por C++20 para poder usar:
+Nota sobre C++17 → C++20: o build atual (CMake e os comandos `g++` documentados)
+usa **C++17**. C++20 permanece como direção futura para permitir:
 
 · Conceitos (constraints em templates)
 · Módulos (compilação mais rápida, melhor encapsulamento)
 · Ranges (algoritmos mais expressivos)
 · Coroutines (futuro — para pipelines assíncronos)
 
-O uso de C++20 é consistente com o extensão do corpus.docx, que documenta essas features como parte da Natacha.
+O uso futuro de C++20 é consistente com o extensão do corpus.docx, que documenta essas features como parte da Natacha. Até lá, o código versionado deve compilar em C++17.
 
 ---
 
@@ -453,11 +460,44 @@ Latência alvo: < 2 segundos do fim do input ao início da síntese (RNF-01).
 
 7.3 Persistência de Pesos e Embeddings
 
-· Formato: JSON via nlohmann/json.
-· Granularidade: um arquivo por componente.
-· Checkpoints: a cada 100 épocas (ou N épocas configuráveis).
-· Atomicidade: escrita em arquivo temporário + rename atômico (evita corrupção em falhas — RNF-07).
-· Versionamento: campo version no JSON; carregador valida compatibilidade.
+· Embeddings: JSON via nlohmann/json (um arquivo por componente).
+· Pesos do Transformer: **NATC v1**, binário com `magic = 0x4E415443` (`NATC`)
+  e `version = 1`, seguido de `vocab_size`, `dim`, `layers`, `max_seq` e dos
+  tensores na mesma ordem do `save_pesos`.
+· Configuração: um `.json` ao lado do `.bin`, com as mesmas dimensões
+  (`vocab_size`, `dim`, `layers`, `max_seq`).
+· Arquitetura registrada: `vocab=8000`, `dim=256`, `layers=4`, `max_seq=128`,
+  `ff=1024`, `58.371.176` bytes.
+· Checkpoints: `--save-every N` grava a cada `N` tokens; `0`/ausente salva só
+  no final. Exige `--save-pesos` e é ignorado em `--eval-only`.
+· Atomicidade: arquivos temporários no mesmo diretório, `flush`, `close` e
+  `rename` — primeiro o `.bin`, depois o `.json`. Uma falha no segundo rename
+  remove os temporários e encerra com código `1` (RNF-07).
+· Carregamento: o chat valida cabeçalho, limites de segurança, dimensões de
+  cada tensor, falhas de leitura (`gcount()`) e o tamanho exato do arquivo antes
+  de alocar. Não depende de config externo.
+
+7.4 Chat de Terminal e Inferência
+
+· Implementação: `chat_cli.cpp` em C++17, compilado por `g++` ou pelo alvo CMake
+  `natacha_chat`.
+· Pesos: leitura direta do binário NATC v1; o antigo `output_pesos.json.json`
+  não é mais necessário.
+· Tokenização: BPE v2 (`dados/embeddings/holdout/fase6/bpe_v2/vocab.json`,
+  8000 tokens), com `<unk>`, `<s>`, `</s>`, `<pad>` e marcador `▁` como sufixo
+  de fim de palavra. Codificação por ordem de merges inferida dos IDs;
+  decodificação remove os tokens especiais.
+· Prompt: `<s>` + histórico + entrada atual; contexto truncado para
+  `max_seq - max_tokens` e defesa adicional no loop de geração.
+· Geração: amostragem por temperatura e top-k, com `max_tokens=40`,
+  `temperatura=0.8`, `top_k=40` e `seed=42` por padrão; `top_k=0` desliga o corte.
+· Entrada: limite de 2048 caracteres por linha, histórico de até 4096 tokens,
+  sanitização de caracteres de controle, EOF e `Ctrl+C` tratados.
+· Banner ASCII respeita `NO_COLOR` e `isatty`.
+
+O treino do Transformer é sequencial (1 thread). O benchmark térmico registrou
+**83,0 °C** no `Package id 0`, próximo do limite `high = 85,0 °C` da máquina;
+por isso o paralelismo multi-thread em CPU foi adiado nesta etapa.
 
 ---
 
@@ -592,7 +632,7 @@ NATACHA/
 ├── historico/                ← versões antigas (histórico local)
 ├── tests/                    ← testes unitários
 ├── build/                    ← gerado pelo CMake (fora do git)
-├── chat_cli.cpp              ← chat de terminal (Fases 4/5)
+├── chat_cli.cpp              ← chat de terminal — NATC v1 + BPE v2 (alvo natacha_chat)
 ├── CMakeLists.txt
 └── README.md
 ```
@@ -639,15 +679,15 @@ Fase Entregável Documentos Status
 2 MLP + XOR + Embeddings RF-30, RF-31 Concluída
 3 Skip-gram + JSON (corpus v39) RF-31.1 Concluída
 4 RNN + LSTM (forward + BPTT) RF-32 Concluída
-5 Self-Attention RF-33 Planejada
-6 Transformer RF-34 Planejada
+5 Self-Attention RF-33 Concluída
+6 Transformer RF-34 Concluída (pipeline); geração incoerente
 7 SLM (10M–50M params) RF-35, RF-36 Planejada
 7.5 MoE Hierárquica 8x8 + Expert de Identidade — Visão de longo prazo
 8 Escala + CUDA — Futura
 9 Sótão Quântico (Qiskit) RF-38.x Futura (desejável)
 10 LLM Completa — Visão de longo prazo
 
-Meta paralela: consolidar o corpus narrativo da LSTM e preparar a infraestrutura para o Transformer (PLANO_50K_TOKENS.md).
+Meta paralela: melhorar a qualidade de geração sobre o pipeline da Fase 6 e preparar a Fase 7 (SLM). O paralelismo multi-thread em CPU foi adiado nesta etapa: o treino sequencial atinge 83,0 °C no `Package id 0`, próximo do limite `high = 85,0 °C` da máquina.
 
 ---
 
@@ -655,8 +695,8 @@ Meta paralela: consolidar o corpus narrativo da LSTM e preparar a infraestrutura
 ## N. CONEXÕES
 
 ### Documentos internos do projeto
-- `REQUISITOS.md` v3.1 — RN-XX, RF-XX
-- `ROADMAP.md` v3.1 — fases, marcos e calendário
+- `REQUISITOS.md` v3.2 — RN-XX, RF-XX
+- `ROADMAP.md` v3.2 — fases, marcos e calendário
 - `GLOSSARIO.md` v2.1 — termos técnicos
 - `CASA.md` v2.1 — Fase D
 - `FELIX.md` v2.2 — Fase C + Fase Reservada

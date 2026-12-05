@@ -1,30 +1,78 @@
 # AGENTS.md — Contexto para IAs
 
 ## Visão Geral
-Projeto C++ de rede neural simples com um único neurônio capaz de aprender XOR.
+Projeto de pesquisa em C++17 que implementa redes neurais do zero. O estado
+atual vai até a **Fase 6 como pipeline**: Transformer com embeddings
+posicionais, cabeça de saída, treino, checkpoints NATC v1 e chat de terminal
+com BPE v2. A qualidade de geração ainda é limitada (escopo da Fase 7).
 
 ## Estrutura
 ```
 natacha/
-├── include/natacha/    # Headers públicos
-├── src/core/           # Implementações
-├── tests/              # Testes unitários
-├── third_party/        # Libs externas
-└── CMakeLists.txt      # Build
+├── include/natacha/        # Headers públicos
+├── src/core/               # Neurônio, MLP
+├── src/embeddings/         # Word2Vec, tokenizer, BPE e main_train_eigen
+├── src/rnn/                # LSTM/RNN
+├── src/attention/          # Attention, MHA, LayerNorm, FeedForward, Block
+├── src/attention_eigen/    # Atenção 2D em Eigen
+├── tests/                  # Testes unitários
+├── docs/                   # Documentação canônica
+├── chat_cli.cpp            # Chat de terminal (NATC v1 + BPE v2)
+├── CMakeLists.txt          # Build
+└── third_party/            # Libs externas
 ```
 
 ## Comandos
 ```bash
-cmake -B build -S .          # Configurar
-cmake --build build          # Compilar
-ctest --test-dir build       # Rodar testes
+cmake -B build -S .                         # Configurar
+cmake --build build                         # Compilar
+cmake --build build --target natacha_chat   # Só o chat
+./build/natacha_chat --help                 # Ajuda do chat
+ctest --test-dir build                      # Rodar testes
 ```
 
+Compilação direta do chat (testada com g++ 13.3):
+```bash
+g++ -std=c++17 -O3 -I. -I./src/embeddings -I/usr/include/eigen3 \
+    chat_cli.cpp -o chat_cli -lpthread
+```
+
+Treino do Transformer:
+```bash
+g++ -std=c++17 -O3 -I./src/embeddings -I./src/attention_eigen \
+    -I/usr/include/eigen3 src/embeddings/main_train_eigen.cpp \
+    src/attention_eigen/attention_eigen.cpp -o main_train_eigen -lpthread
+
+./main_train_eigen --treino dados/embeddings/treino_final.txt \
+    --vocab dados/embeddings/holdout/fase6/bpe_v2/vocab.json \
+    --epochs 1 --batch 32 --lr 3e-4 --max-tokens 100000 \
+    --save-pesos dados/embeddings/output_pesos.json
+```
+
+## Estado atual (Dezembro/2026)
+- Fase 5 concluída (Self-Attention/MHA/LayerNorm/FeedForward com backward validado).
+- Fase 6 fechada como pipeline: modelo completo, treino, `--init-pesos`,
+  `--save-every` com checkpoints atômicos e inferência.
+- Formato NATC v1: `magic 0x4E415443`, `version 1`, `vocab=8000`, `dim=256`,
+  `layers=4`, `max_seq=128`, `ff=1024`, `58.371.176` bytes.
+- Chat: lê o `.bin` diretamente (sem `output_pesos.json.json`), usa
+  `holdout/fase6/bpe_v2/vocab.json`, flags `--pesos/--vocab/--max-tokens/--temp/--top-k/--seed`,
+  comandos `ajuda/sair/limpar/temperatura/debug`, limite de 2048 chars por linha
+  e histórico de 4096 tokens.
+- Geração ainda incoerente; não tratar como qualidade de diálogo.
+- Treino é sequencial (1 thread) e atinge **83,0 °C** no `Package id 0`
+  (`high = 85,0 °C`). Multi-threading em CPU foi adiado nesta etapa.
+- Checkpoints `.bin` ficam fora do Git em `/home/rodrigo/natacha_artefatos/`
+  (ex.: `fase6_encadeamento_smoke/ft_encadeado.bin`,
+  `fase6_pretreino_escala/pretreino_gigaverbo_15M.bin`).
+
 ## Convenções
+- Padrão atual do build: C++17.
 - Namespace: `natacha`
 - Headers: `.hpp` (pragma once)
 - Implementações: `.cpp`
 - Testes: `test_*.cpp`
+- Não versionar `.bin` grandes nem corpora derivados.
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence

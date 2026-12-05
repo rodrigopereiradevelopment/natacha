@@ -52,7 +52,7 @@ Especificação técnica dos componentes e integrações do sistema.
 | [`arquitetura/plano_500k_v2.md`](arquitetura/plano_500k_v2.md) | Plano de expansão do corpus (500k tokens v2) |
 | [`arquitetura/plano_corpus_externo.md`](arquitetura/plano_corpus_externo.md) | Critérios para corpus externo |
 | [`arquitetura/plano_expansao_corpus.md`](arquitetura/plano_expansao_corpus.md) | Plano de expansão do corpus |
-| [`arquitetura/tokenizer.md`](arquitetura/tokenizer.md) | Especificação do tokenizer |
+| [`arquitetura/tokenizer.md`](arquitetura/tokenizer.md) | Especificação do tokenizer ICU e do BPE v2 (Fase 6) |
 
 ---
 

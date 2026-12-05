@@ -85,3 +85,23 @@ Resultado: 19/19 conferem. Nenhuma divergência.
 Este é apenas o registro do estado atual. Nenhuma conclusão de qualidade é
 extraída desses números; a avaliação de perplexidade do modelo C++ no holdout
 continua pendente.
+
+## Atualização posterior — 2026-12-04
+
+O registro acima descreve o estado de 2026-11-22 e foi **superado** pelo
+fechamento da Fase 6:
+
+- O `chat_cli.cpp` foi reescrito (commit `1e65efe`) para ler diretamente o
+  binário **NATC v1**, sem depender de `output_pesos.json.json`.
+- O vocabulário passou a ser o **BPE v2** (`bpe_v2/vocab.json`, 8000 tokens),
+  com `<s>`, `</s>`, `<unk>`, `<pad>` e marcador `▁`.
+- O chat compila por `g++` 13.3 e pelo alvo CMake `natacha_chat` (`exit 0`), e
+  os testes de borda foram executados (pesos inválidos `exit 1`, flags
+  inválidas `exit 2`, EOF/Ctrl+C `exit 0`).
+- A geração foi exercitada com os checkpoints da Fase 6, mas as saídas
+  continuam incoerentes. A qualidade de diálogo segue em aberto (Fase 7).
+- O paralelismo multi-thread em CPU foi adiado: o treino sequencial atinge
+  **83,0 °C** no `Package id 0` (limite `high = 85,0 °C`).
+
+O detalhamento atualizado está em `docs/STATUS.md`,
+`docs/arquitetura/experimentos.md` e no README.

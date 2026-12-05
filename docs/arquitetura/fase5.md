@@ -3,8 +3,8 @@
 > *"Antes de aprender a falar, a Natacha precisou aprender a olhar para trás sem perder o fio."*
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 1.0 | Data: Novembro/2026
-Documentos canônicos relacionados: ROADMAP.md v3.1, ARQUITETURA.md v2.1, REQUISITOS.md v3.1, GLOSSARIO.md v2.1, FASE4.md v2.1
+Versão: 1.1 | Data: Dezembro/2026
+Documentos canônicos relacionados: ROADMAP.md v3.2, ARQUITETURA.md v2.2, REQUISITOS.md v3.2, GLOSSARIO.md v2.1, FASE4.md v2.1
 
 A Fase 5 implementa o mecanismo de atenção — a peça que substitui a recorrência
 da Fase 4 por acesso direto ao contexto. Este documento registra a matemática
@@ -536,9 +536,9 @@ test_grad_ff.cpp     ← gradiente do FeedForward
 test_overfit.cpp     ← overfit do bloco completo
 ```
 
-## 5.9 — O que a Fase 5 entrega e o que falta para a Fase 6
+## 5.9 — O que a Fase 5 entrega e como a Fase 6 foi montada
 
-Entregue e validado:
+Entregue e validado na Fase 5:
 
 - ✅ Self-attention com máscara causal e softmax estável
 - ✅ Multi-Head Attention com $H$ cabeças e projeção de saída
@@ -548,15 +548,16 @@ Entregue e validado:
 - ✅ Gradientes validados por diferença numérica (erro < $10^{-9}$)
 - ✅ Overfit do bloco (redução de 99,9979% da perda)
 
-Falta para o modelo completo da Fase 6:
+A Fase 6 foi fechada **como pipeline** sobre essa base:
 
-- ☐ Embeddings posicionais (sem eles, a atenção é invariante a permutação e não
-  sabe a ordem dos tokens)
-- ☐ Cabeça de saída sobre o vocabulário + função de perda de linguagem
-  (cross-entropy)
-- ☐ Loop de treino no corpus e geração autoregressiva
-- ☐ Empilhamento de $N$ blocos e escolha de escala ($d_{model}$, $H$, $d_{ff}$)
+- ✅ Embeddings posicionais e empilhamento de 4 blocos (`dim=256`, `ff=1024`,
+  `max_seq=128`)
+- ✅ Cabeça de saída sobre o vocabulário (8000 tokens) + cross-entropy
+- ✅ Loop de treino no corpus e geração autoregressiva
+- ✅ Formato binário NATC v1, `--init-pesos` e checkpoints atômicos
+  (`--save-every`)
+- ✅ Chat de terminal (`chat_cli.cpp` / `natacha_chat`) com BPE v2
 
-O bloco atual é a peça validada sobre a qual a Fase 6 será montada. Nenhuma
-fórmula deste documento depende do corpus: a validação é matemática, com
-entradas aleatórias de semente fixa.
+A geração ainda é incoerente; a qualidade de diálogo é escopo da Fase 7. Nenhuma
+fórmula deste documento depende do corpus: a validação matemática continua sendo
+com entradas aleatórias de semente fixa.
