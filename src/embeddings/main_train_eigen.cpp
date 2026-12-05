@@ -54,6 +54,153 @@ using namespace attention_eigen;
 using json = nlohmann::json;
 
 // ============================================================================
+// T5: normalizacao compativel com nmt_nfkc (NFKC) do sentencepiece
+// ============================================================================
+// O vocab bpe_v2 foi treinado com normalization_rule_name="nmt_nfkc". O
+// tokenizador C++ precisa aplicar a mesma equivalencia antes de tokenizar,
+// senao caracteres como 'º', 'ª', '…', '²' e '™' caem em <unk>. Esta rotina
+// cobre as equivalencias de compatibilidade relevantes para o corpus:
+// ordinais, elipse, super/subscritos, ligaduras, largura total, espacos
+// Unicode, fracoes vulgares, numeros circulados/romanos e alguns simbolos.
+// Nao altera o vocab.json nem o formato NATC v1.
+static void nfkc_append_utf8(std::string& out, unsigned cp) {
+    if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+static unsigned nfkc_decode_utf8(const std::string& s, std::size_t& i) {
+    unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) { ++i; return c; }
+    std::size_t len = 0;
+    unsigned cp = 0;
+    if ((c & 0xE0) == 0xC0) { len = 2; cp = c & 0x1F; }
+    else if ((c & 0xF0) == 0xE0) { len = 3; cp = c & 0x0F; }
+    else if ((c & 0xF8) == 0xF0) { len = 4; cp = c & 0x07; }
+    else { ++i; return 0xFFFD; }
+    if (i + len > s.size()) { ++i; return 0xFFFD; }
+    for (std::size_t k = 1; k < len; ++k) {
+        unsigned char cc = static_cast<unsigned char>(s[i + k]);
+        if ((cc & 0xC0) != 0x80) { ++i; return 0xFFFD; }
+        cp = (cp << 6) | (cc & 0x3F);
+    }
+    i += len;
+    return cp;
+}
+
+static const char* nfkc_roman(unsigned cp) {
+    static const char* const upper[] = {
+        "I", "II", "III", "IV", "V", "VI", "VII", "VIII",
+        "IX", "X", "XI", "XII", "L", "C", "D", "M"};
+    static const char* const lower[] = {
+        "i", "ii", "iii", "iv", "v", "vi", "vii", "viii",
+        "ix", "x", "xi", "xii", "l", "c", "d", "m"};
+    if (cp >= 0x2160 && cp <= 0x216F) return upper[cp - 0x2160];
+    if (cp >= 0x2170 && cp <= 0x217F) return lower[cp - 0x2170];
+    return nullptr;
+}
+
+static std::string normalizar_nfkc(const std::string& in) {
+    std::string out;
+    out.reserve(in.size() + in.size() / 4);
+    std::size_t i = 0;
+    while (i < in.size()) {
+        unsigned cp = nfkc_decode_utf8(in, i);
+        if (cp < 0x80) { out.push_back(static_cast<char>(cp)); continue; }
+
+        // Espacos Unicode -> espaco ASCII.
+        if (cp == 0x00A0 || cp == 0x1680 ||
+            (cp >= 0x2000 && cp <= 0x200A) ||
+            cp == 0x2028 || cp == 0x2029 ||
+            cp == 0x202F || cp == 0x205F || cp == 0x3000) {
+            out.push_back(' ');
+            continue;
+        }
+        // Largura total (U+FF01..U+FF5E) -> ASCII.
+        if (cp >= 0xFF01 && cp <= 0xFF5E) {
+            out.push_back(static_cast<char>(cp - 0xFEE0));
+            continue;
+        }
+        // Subscritos U+2080..U+2089 -> digitos.
+        if (cp >= 0x2080 && cp <= 0x2089) {
+            out.push_back(static_cast<char>('0' + (cp - 0x2080)));
+            continue;
+        }
+        // Circulados U+2460..U+2473 -> 1..20; U+24EA -> 0.
+        if (cp >= 0x2460 && cp <= 0x2473) {
+            unsigned n = cp - 0x2460 + 1;
+            if (n >= 10) out.push_back(static_cast<char>('0' + n / 10));
+            out.push_back(static_cast<char>('0' + n % 10));
+            continue;
+        }
+        if (cp == 0x24EA) { out.push_back('0'); continue; }
+        if (const char* r = nfkc_roman(cp)) { out += r; continue; }
+
+        switch (cp) {
+            case 0x00AA: out.push_back('a'); break;   // ª
+            case 0x00BA: out.push_back('o'); break;   // º
+            case 0x00B9: out.push_back('1'); break;   // ¹
+            case 0x00B2: out.push_back('2'); break;   // ²
+            case 0x00B3: out.push_back('3'); break;   // ³
+            case 0x00B5: nfkc_append_utf8(out, 0x03BC); break; // µ -> μ
+            case 0x00BC: out.push_back('1'); nfkc_append_utf8(out, 0x2044); out.push_back('4'); break;
+            case 0x00BD: out.push_back('1'); nfkc_append_utf8(out, 0x2044); out.push_back('2'); break;
+            case 0x00BE: out.push_back('3'); nfkc_append_utf8(out, 0x2044); out.push_back('4'); break;
+            case 0x2011: nfkc_append_utf8(out, 0x2010); break; // hifen nao separavel
+            case 0x2026: out += "..."; break;  // …
+            case 0x2105: out += "c/o"; break;  // ℅
+            case 0x2116: out += "No"; break;   // №
+            case 0x2120: out += "SM"; break;   // ℠
+            case 0x2121: out += "TEL"; break;  // ℡
+            case 0x2122: out += "TM"; break;   // ™
+            case 0x2126: nfkc_append_utf8(out, 0x03A9); break; // Ω
+            case 0x212A: out.push_back('K'); break;            // K
+            case 0x212B: nfkc_append_utf8(out, 0x00C5); break; // Å
+            case 0xFB00: out += "ff"; break;
+            case 0xFB01: out += "fi"; break;
+            case 0xFB02: out += "fl"; break;
+            case 0xFB03: out += "ffi"; break;
+            case 0xFB04: out += "ffl"; break;
+            case 0xFB05: out += "st"; break;
+            case 0xFB06: out += "st"; break;
+            case 0x2070: out.push_back('0'); break;
+            case 0x2071: out.push_back('i'); break;
+            case 0x2074: out.push_back('4'); break;
+            case 0x2075: out.push_back('5'); break;
+            case 0x2076: out.push_back('6'); break;
+            case 0x2077: out.push_back('7'); break;
+            case 0x2078: out.push_back('8'); break;
+            case 0x2079: out.push_back('9'); break;
+            case 0x207A: out.push_back('+'); break;
+            case 0x207B: out.push_back('-'); break;
+            case 0x207C: out.push_back('='); break;
+            case 0x207D: out.push_back('('); break;
+            case 0x207E: out.push_back(')'); break;
+            case 0x207F: out.push_back('n'); break;
+            case 0x208A: out.push_back('+'); break;
+            case 0x208B: out.push_back('-'); break;
+            case 0x208C: out.push_back('='); break;
+            case 0x208D: out.push_back('('); break;
+            case 0x208E: out.push_back(')'); break;
+            default: nfkc_append_utf8(out, cp); break;
+        }
+    }
+    return out;
+}
+
+// ============================================================================
 // Tokenizador BPE simples
 // ============================================================================
 
@@ -176,7 +323,12 @@ struct BPETokenizer {
         }
     }
 
-    std::vector<int> encode(const std::string& text) const {
+    // T1: geracao nao deve empurrar EOS ao final do prompt. O EOS e um alvo
+    // de treino; inclui-lo no prompt faria a previsao partir da posicao errada.
+    // T5: normaliza com nmt_nfkc antes de tokenizar (mesmo criterio do BPE).
+    std::vector<int> encode(const std::string& texto_bruto,
+                            bool adicionar_eos = true) const {
+        const std::string text = normalizar_nfkc(texto_bruto);
         std::vector<int> t;
         t.push_back(bos_id);
 
@@ -194,7 +346,7 @@ struct BPETokenizer {
             encode_word(word, t);
         }
 
-        t.push_back(eos_id);
+        if (adicionar_eos) t.push_back(eos_id);
         return t;
     }
 
@@ -349,8 +501,8 @@ struct LayerNorm {
     void backward(const MatrixXd& dY, MatrixXd& dX) {
         int n = dY.rows();
         dX.resize(n, dim);
-        dg.setZero();
-        dbeta.setZero();
+        // T4: nao zera aqui; o acumulador e zerado uma vez por lote em
+        // Model::zero_grad() para permitir acumulacao de gradientes.
         for (int i = 0; i < n; ++i) {
             VectorXd c = cached_X.row(i).transpose();
             c.array() -= cached_mean(i);
@@ -556,6 +708,25 @@ struct Model {
         return out;
     }
 
+    // T1/T2: logits da ultima posicao real (s - 1), usados para prever o
+    // proximo token na geracao. Diferente de forward_sequence (que devolve
+    // s - 1 linhas para o treino), aqui a ultima posicao nao e descartada,
+    // entao um prompt de tamanho 1 (ex.: {BOS}) tambem produz logits validos.
+    VectorXd forward_last_logits(const std::vector<int>& ids) {
+        int s = (int)ids.size();
+        if (s <= 0) return VectorXd();
+        MatrixXd X(s, dim);
+        for (int i = 0; i < s; ++i) {
+            int tok = (ids[i] < 0 || ids[i] >= vocab) ? 0 : ids[i];
+            X.row(i) = emb.row(tok) + pos_emb.row(i);
+        }
+        MatrixXd h = X;
+        for (auto& blk : blocks) h = blk.forward(h);
+        h = final_ln.forward(h);
+        MatrixXd logits = lm_head.forward(h);
+        return logits.row(s - 1).transpose();
+    }
+
     void backward_sequence(const std::vector<int>& ids,
                            const std::vector<VectorXd>& grad_logits) {
         int s = ids.size();
@@ -575,8 +746,8 @@ struct Model {
             blocks[l].backward(d_prev);
             d_prev = blocks[l].grad_X;
         }
-        d_emb.setZero();
-        d_pos.setZero();
+        // T4: nao zera d_emb/d_pos aqui; a acumulacao por lote e zerada em
+        // Model::zero_grad() antes de cada lote.
         for (int i = 0; i < s; ++i) {
             int tok = (ids[i] < 0 || ids[i] >= vocab) ? 0 : ids[i];
             d_emb.row(tok) += d_prev.row(i);
@@ -584,7 +755,8 @@ struct Model {
         }
     }
 
-    double compute_loss_and_backward(const std::vector<int>& ids) {
+    double compute_loss_and_backward(const std::vector<int>& ids,
+                                     double grad_scale = 1.0) {
         int s = ids.size();
         if (s < 2) return 0.0;
         auto logits = forward_sequence(ids);
@@ -600,7 +772,8 @@ struct Model {
             loss += cross_entropy(p, tgt);
             VectorXd g = p;
             g(tgt) -= 1.0;
-            grads[i] = g;
+            // T4: escala pelo tamanho real do lote antes do backward.
+            grads[i] = grad_scale * g;
         }
         backward_sequence(ids, grads);
         return loss / (s - 1);
@@ -625,6 +798,27 @@ struct Model {
         return sum;
     }
 
+    // T4: zera todos os acumuladores de gradiente uma vez por lote. O
+    // backward apenas acumula; sgd_step aplica e zera novamente.
+    void zero_grad() {
+        d_emb.setZero();
+        d_pos.setZero();
+        lm_head.dW.setZero();
+        lm_head.db.setZero();
+        final_ln.dg.setZero();
+        final_ln.dbeta.setZero();
+        for (auto& b : blocks) {
+            b.q_proj.dW.setZero();   b.q_proj.db.setZero();
+            b.k_proj.dW.setZero();   b.k_proj.db.setZero();
+            b.v_proj.dW.setZero();   b.v_proj.db.setZero();
+            b.out_proj.dW.setZero(); b.out_proj.db.setZero();
+            b.fc1.dW.setZero();      b.fc1.db.setZero();
+            b.fc2.dW.setZero();      b.fc2.db.setZero();
+            b.ln1.dg.setZero();      b.ln1.dbeta.setZero();
+            b.ln2.dg.setZero();      b.ln2.dbeta.setZero();
+        }
+    }
+
     void sgd_step(float lr) {
         emb -= lr * d_emb;
         pos_emb -= lr * d_pos;
@@ -640,9 +834,8 @@ struct Model {
         std::vector<int> gen = prompt;
         std::mt19937 rng(42);
         for (int st = 0; st < max_new; ++st) {
-            auto rows = forward_sequence(gen);
-            if (rows.empty()) break;
-            VectorXd lg = rows.back();
+            VectorXd lg = forward_last_logits(gen);
+            if (lg.size() == 0) break;
             lg /= temp;
             VectorXd e = (lg.array() - lg.maxCoeff()).exp();
             VectorXd p = e / e.sum();
@@ -1022,7 +1215,13 @@ std::vector<std::vector<int>> load_data(const std::string& path,
     while (std::getline(f, line)) {
         if (line.empty()) continue;
         auto ids = tk.encode(line);
-        if ((int)ids.size() > max_seq) ids.resize(max_seq);
+        // T3: se a sequencia excede max_seq e termina em EOS, o resize
+        // descartaria o EOS. Preserva-o na ultima posicao (max_seq - 1).
+        if ((int)ids.size() > max_seq) {
+            const bool terminava_em_eos = !ids.empty() && ids.back() == tk.eos_id;
+            ids.resize(max_seq);
+            if (terminava_em_eos && max_seq > 0) ids[max_seq - 1] = tk.eos_id;
+        }
         if ((int)ids.size() > 2) seqs.push_back(ids);
         lidos++;
         if (lidos % 10000 == 0) {
@@ -1229,25 +1428,50 @@ int main(int argc, char** argv) {
     }
     std::cout << "Modelo: 4L/256d/4h, atenção EIGEN (2D validada)\n";
 
+    const int batch_size = std::max(1, batch);
     long gtok = 0;
     int step = 0;
     long next_save_tok = save_every;
     for (int ep = 1; ep <= epochs && gtok < max_tokens; ++ep) {
         double eloss = 0;
         int cnt = 0;
+        int next_print = 100;
         std::mt19937 rng(ep);
         std::shuffle(data.begin(), data.end(), rng);
         auto st = std::chrono::steady_clock::now();
-        for (size_t i = 0; i < data.size() && gtok < max_tokens; ++i) {
-            double loss = model.compute_loss_and_backward(data[i]);
-            eloss += loss;
-            cnt++;
-            gtok += data[i].size();
+        for (size_t i = 0; i < data.size() && gtok < max_tokens; ) {
+            // T4: monta o lote (o ultimo pode ser parcial) respeitando
+            // max_tokens, como no loop por sequencia anterior.
+            size_t fim = i;
+            long gtok_lote = gtok;
+            while (fim < data.size() &&
+                   static_cast<int>(fim - i) < batch_size &&
+                   gtok_lote < max_tokens) {
+                gtok_lote += data[fim].size();
+                ++fim;
+            }
+            const int bs = static_cast<int>(fim - i);
+            if (bs <= 0) break;
+
+            // Acumula gradientes normalizando pelo tamanho real do lote.
+            model.zero_grad();
+            const double escala = 1.0 / static_cast<double>(bs);
+            double loss_lote = 0.0;
+            for (size_t k = i; k < fim; ++k) {
+                loss_lote += model.compute_loss_and_backward(data[k], escala);
+                gtok += data[k].size();
+            }
+            eloss += loss_lote;
+            cnt += bs;
             model.sgd_step(lr);
             step++;
-            if (cnt % 100 == 0)
+            i = fim;
+
+            if (cnt >= next_print) {
                 std::cout << "  tok=" << gtok << " loss=" << std::setprecision(4)
-                          << eloss / cnt << "\n";
+                          << eloss / cnt << " batch=" << bs << "\n";
+                while (next_print <= cnt) next_print += 100;
+            }
             if (save_every > 0 && gtok >= next_save_tok) {
                 std::cout << "[checkpoint] tok=" << gtok << " salvando em: "
                           << save_pesos_path << "\n";
@@ -1281,7 +1505,8 @@ int main(int argc, char** argv) {
 
     std::cout << "\n=== Geração ===\n";
     for (const auto& p : {"Oi Natacha", "Como vai", "O que você acha"}) {
-        auto ids = tk.encode(p);
+        // T1: prompt de geracao sem EOS forcado ao final.
+        auto ids = tk.encode(p, false);
         auto gen = model.generate(ids, 50);
         std::cout << "> " << p << "\n" << tk.decode(gen) << "\n\n";
     }

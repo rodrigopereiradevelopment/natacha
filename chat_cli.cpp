@@ -69,7 +69,7 @@ constexpr int DEFAULT_MAX_TOKENS = 40;
 constexpr float DEFAULT_TEMPERATURA = 0.8f;
 constexpr int DEFAULT_TOP_K = 40;
 constexpr std::uint32_t DEFAULT_SEED = 42;
-constexpr std::size_t MAX_ENTRADA = 2048;          // caracteres por linha
+constexpr std::size_t MAX_ENTRADA = 2048;          // bytes por linha (UTF-8)
 constexpr std::size_t MAX_HISTORICO_TOKENS = 4096; // teto de memória do contexto
 
 constexpr int MAX_VOCAB = 1000000;
@@ -173,8 +173,10 @@ enum class StatusLeitura {
 };
 
 // Lê uma linha sem permitir que uma entrada gigante aloque memória sem limite.
+// O teto e em bytes (std::string::size()): em UTF-8, um caractere acentuado
+// ocupa 2+ bytes, entao o limite de caracteres visiveis e menor que max_bytes.
 static StatusLeitura ler_linha_limitada(std::istream& in, std::string& out,
-                                        std::size_t max_chars) {
+                                        std::size_t max_bytes) {
     out.clear();
     char c = 0;
     while (true) {
@@ -193,7 +195,7 @@ static StatusLeitura ler_linha_limitada(std::istream& in, std::string& out,
             return StatusLeitura::Ok;
         }
 
-        if (out.size() >= max_chars) {
+        if (out.size() >= max_bytes) {
             // Descarta o restante da linha para manter o stream sincronizado.
             while (in.get(c)) {
                 if (c == '\n') break;
@@ -222,6 +224,150 @@ inline float gelu_grad(float x) {
     return 0.5f * (1.0f + tv) +
            0.5f * x * (1.0f - tv * tv) * std::sqrt(2.0f / static_cast<float>(PI)) *
            (1.0f + 3.0f * 0.044715f * x * x);
+}
+
+// ============================================================================
+// T5: normalizacao compativel com nmt_nfkc (NFKC) do sentencepiece
+// ============================================================================
+// Mesma rotina do main_train_eigen.cpp, para manter treino e chat alinhados.
+// Cobre ordinais, elipse, super/subscritos, ligaduras, largura total, espacos
+// Unicode, fracoes vulgares, numeros circulados/romanos e alguns simbolos.
+// Nao altera o vocab.json nem o formato NATC v1.
+static void nfkc_append_utf8(std::string& out, unsigned cp) {
+    if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+static unsigned nfkc_decode_utf8(const std::string& s, std::size_t& i) {
+    unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) { ++i; return c; }
+    std::size_t len = 0;
+    unsigned cp = 0;
+    if ((c & 0xE0) == 0xC0) { len = 2; cp = c & 0x1F; }
+    else if ((c & 0xF0) == 0xE0) { len = 3; cp = c & 0x0F; }
+    else if ((c & 0xF8) == 0xF0) { len = 4; cp = c & 0x07; }
+    else { ++i; return 0xFFFD; }
+    if (i + len > s.size()) { ++i; return 0xFFFD; }
+    for (std::size_t k = 1; k < len; ++k) {
+        unsigned char cc = static_cast<unsigned char>(s[i + k]);
+        if ((cc & 0xC0) != 0x80) { ++i; return 0xFFFD; }
+        cp = (cp << 6) | (cc & 0x3F);
+    }
+    i += len;
+    return cp;
+}
+
+static const char* nfkc_roman(unsigned cp) {
+    static const char* const upper[] = {
+        "I", "II", "III", "IV", "V", "VI", "VII", "VIII",
+        "IX", "X", "XI", "XII", "L", "C", "D", "M"};
+    static const char* const lower[] = {
+        "i", "ii", "iii", "iv", "v", "vi", "vii", "viii",
+        "ix", "x", "xi", "xii", "l", "c", "d", "m"};
+    if (cp >= 0x2160 && cp <= 0x216F) return upper[cp - 0x2160];
+    if (cp >= 0x2170 && cp <= 0x217F) return lower[cp - 0x2170];
+    return nullptr;
+}
+
+static std::string normalizar_nfkc(const std::string& in) {
+    std::string out;
+    out.reserve(in.size() + in.size() / 4);
+    std::size_t i = 0;
+    while (i < in.size()) {
+        unsigned cp = nfkc_decode_utf8(in, i);
+        if (cp < 0x80) { out.push_back(static_cast<char>(cp)); continue; }
+
+        // Espacos Unicode -> espaco ASCII.
+        if (cp == 0x00A0 || cp == 0x1680 ||
+            (cp >= 0x2000 && cp <= 0x200A) ||
+            cp == 0x2028 || cp == 0x2029 ||
+            cp == 0x202F || cp == 0x205F || cp == 0x3000) {
+            out.push_back(' ');
+            continue;
+        }
+        // Largura total (U+FF01..U+FF5E) -> ASCII.
+        if (cp >= 0xFF01 && cp <= 0xFF5E) {
+            out.push_back(static_cast<char>(cp - 0xFEE0));
+            continue;
+        }
+        // Subscritos U+2080..U+2089 -> digitos.
+        if (cp >= 0x2080 && cp <= 0x2089) {
+            out.push_back(static_cast<char>('0' + (cp - 0x2080)));
+            continue;
+        }
+        // Circulados U+2460..U+2473 -> 1..20; U+24EA -> 0.
+        if (cp >= 0x2460 && cp <= 0x2473) {
+            unsigned n = cp - 0x2460 + 1;
+            if (n >= 10) out.push_back(static_cast<char>('0' + n / 10));
+            out.push_back(static_cast<char>('0' + n % 10));
+            continue;
+        }
+        if (cp == 0x24EA) { out.push_back('0'); continue; }
+        if (const char* r = nfkc_roman(cp)) { out += r; continue; }
+
+        switch (cp) {
+            case 0x00AA: out.push_back('a'); break;   // ª
+            case 0x00BA: out.push_back('o'); break;   // º
+            case 0x00B9: out.push_back('1'); break;   // ¹
+            case 0x00B2: out.push_back('2'); break;   // ²
+            case 0x00B3: out.push_back('3'); break;   // ³
+            case 0x00B5: nfkc_append_utf8(out, 0x03BC); break; // µ -> μ
+            case 0x00BC: out.push_back('1'); nfkc_append_utf8(out, 0x2044); out.push_back('4'); break;
+            case 0x00BD: out.push_back('1'); nfkc_append_utf8(out, 0x2044); out.push_back('2'); break;
+            case 0x00BE: out.push_back('3'); nfkc_append_utf8(out, 0x2044); out.push_back('4'); break;
+            case 0x2011: nfkc_append_utf8(out, 0x2010); break; // hifen nao separavel
+            case 0x2026: out += "..."; break;  // …
+            case 0x2105: out += "c/o"; break;  // ℅
+            case 0x2116: out += "No"; break;   // №
+            case 0x2120: out += "SM"; break;   // ℠
+            case 0x2121: out += "TEL"; break;  // ℡
+            case 0x2122: out += "TM"; break;   // ™
+            case 0x2126: nfkc_append_utf8(out, 0x03A9); break; // Ω
+            case 0x212A: out.push_back('K'); break;            // K
+            case 0x212B: nfkc_append_utf8(out, 0x00C5); break; // Å
+            case 0xFB00: out += "ff"; break;
+            case 0xFB01: out += "fi"; break;
+            case 0xFB02: out += "fl"; break;
+            case 0xFB03: out += "ffi"; break;
+            case 0xFB04: out += "ffl"; break;
+            case 0xFB05: out += "st"; break;
+            case 0xFB06: out += "st"; break;
+            case 0x2070: out.push_back('0'); break;
+            case 0x2071: out.push_back('i'); break;
+            case 0x2074: out.push_back('4'); break;
+            case 0x2075: out.push_back('5'); break;
+            case 0x2076: out.push_back('6'); break;
+            case 0x2077: out.push_back('7'); break;
+            case 0x2078: out.push_back('8'); break;
+            case 0x2079: out.push_back('9'); break;
+            case 0x207A: out.push_back('+'); break;
+            case 0x207B: out.push_back('-'); break;
+            case 0x207C: out.push_back('='); break;
+            case 0x207D: out.push_back('('); break;
+            case 0x207E: out.push_back(')'); break;
+            case 0x207F: out.push_back('n'); break;
+            case 0x208A: out.push_back('+'); break;
+            case 0x208B: out.push_back('-'); break;
+            case 0x208C: out.push_back('='); break;
+            case 0x208D: out.push_back('('); break;
+            case 0x208E: out.push_back(')'); break;
+            default: nfkc_append_utf8(out, cp); break;
+        }
+    }
+    return out;
 }
 
 // ============================================================================
@@ -381,10 +527,12 @@ public:
     }
 
     // Codifica texto puro. O BOS é opcional para permitir montar o histórico
-    // sem repetir <s> a cada turno.
-    std::vector<int> encode(const std::string& text,
+    // sem repetir <s> a cada turno. T5: normaliza com nmt_nfkc antes de
+    // tokenizar, alinhado ao treinador e ao vocab bpe_v2.
+    std::vector<int> encode(const std::string& texto_bruto,
                             bool adicionar_bos = true,
                             bool adicionar_eos = false) const {
+        const std::string text = normalizar_nfkc(texto_bruto);
         std::vector<int> t;
         if (adicionar_bos) t.push_back(bos_id);
 
@@ -408,8 +556,14 @@ public:
     std::string decode(const std::vector<int>& ids) const {
         std::string joined;
         for (int id : ids) {
-            if (id == bos_id || id == eos_id || id == pad_id || id == unk_id)
+            if (id == bos_id || id == eos_id || id == pad_id)
                 continue;
+            if (id == unk_id) {
+                // <unk> visivel: nao descarta o token (isso colaria subwords
+                // vizinhas e esconderia caracteres desconhecidos).
+                joined += "\xEF\xBF\xBD";  // U+FFFD (replacement character)
+                continue;
+            }
             auto it = id_to_token.find(id);
             if (it != id_to_token.end()) joined += it->second;
         }
@@ -841,12 +995,13 @@ struct TransformerModel {
         return true;
     }
 
-    // Retorna logits para TODAS as posições da sequência. A geração usa a
-    // última posição, que prevê o próximo token.
-    std::vector<VectorXd> forward_sequence(const std::vector<int>& ids) const {
-        std::vector<VectorXd> out;
+    // Retorna os logits apenas da ULTIMA posicao: na geracao so ela alimenta a
+    // amostragem do proximo token. O lm_head e [dim, vocab], entao evita-lo
+    // para as demais posicoes economiza (s-1)*dim*vocab operacoes por passo,
+    // sem alterar o resultado da ultima posicao.
+    VectorXd forward_last_logits(const std::vector<int>& ids) const {
         const int s = static_cast<int>(ids.size());
-        if (s <= 0 || s > max_seq) return out;
+        if (s <= 0 || s > max_seq) return VectorXd();
 
         MatrixXd X(s, dim);
         for (int i = 0; i < s; ++i) {
@@ -858,12 +1013,11 @@ struct TransformerModel {
         }
         MatrixXd h = X;
         for (const auto& blk : blocks) h = blk.forward(h);
-        h = final_ln.forward(h);
-        MatrixXd logits = lm_head.forward(h);
 
-        out.reserve(static_cast<std::size_t>(s));
-        for (int i = 0; i < s; ++i) out.push_back(logits.row(i).transpose());
-        return out;
+        // LayerNorm e lm_head sao aplicados por posicao; processar apenas a
+        // ultima linha reproduz exatamente logits.row(s-1) da versao anterior.
+        const VectorXd ultimo = h.row(s - 1).transpose();
+        return lm_head.forward_vec(final_ln.forward_vec(ultimo));
     }
 
     int amostrar(const VectorXd& logits, float temperatura, int top_k,
@@ -951,10 +1105,10 @@ struct TransformerModel {
             if (g_interrompido) break;
             if (gen.size() >= static_cast<std::size_t>(max_seq)) break;
 
-            auto rows = forward_sequence(gen);
-            if (rows.empty()) break;
+            const VectorXd logits = forward_last_logits(gen);
+            if (logits.size() == 0) break;
 
-            int proximo = amostrar(rows.back(), temperatura, top_k, rng);
+            int proximo = amostrar(logits, temperatura, top_k, rng);
             if (proximo == eos_id) break;
             gen.push_back(proximo);
         }
@@ -1181,11 +1335,13 @@ int main(int argc, char** argv) {
     }
     if (sair_cli) return 0;
 
+    // Nao inclui bpe/vocab.json: ele tem o mesmo tamanho (8000) do bpe_v2,
+    // mas IDs diferentes; usa-lo como fallback silencioso trocaria os tokens
+    // e produziria ruido. Se o bpe_v2 nao existir, falhe cedo (ou exija
+    // --vocab explicito) em vez de parear o checkpoint com o vocab errado.
     const std::vector<std::string> vocab_fallbacks = {
         "dados/embeddings/holdout/fase6/bpe_v2/vocab.json",
         "../dados/embeddings/holdout/fase6/bpe_v2/vocab.json",
-        "dados/embeddings/holdout/fase6/bpe/vocab.json",
-        "../dados/embeddings/holdout/fase6/bpe/vocab.json",
         "dados/embeddings/vocab_local.json",
         "../dados/embeddings/vocab_local.json"
     };
@@ -1213,12 +1369,15 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    if (opt.max_tokens >= modelo.max_seq) {
-        const int novo = std::max(1, modelo.max_seq - 1);
+    // Reserva ao menos 1 token para a entrada atual e 1 para o BOS, para que
+    // --max-tokens alto nunca zere o orcamento de texto do usuario.
+    const int max_tokens_maximo = std::max(1, modelo.max_seq - 2);
+    if (opt.max_tokens > max_tokens_maximo) {
         std::cerr << "AVISO: max_tokens=" << opt.max_tokens
-                  << " excede max_seq=" << modelo.max_seq
-                  << "; ajustado para " << novo << "." << std::endl;
-        opt.max_tokens = novo;
+                  << " excede o orcamento de max_seq=" << modelo.max_seq
+                  << "; ajustado para " << max_tokens_maximo
+                  << " (preservando ao menos 1 token de entrada)." << std::endl;
+        opt.max_tokens = max_tokens_maximo;
     }
     if (opt.top_k > modelo.vocab_size) {
         opt.top_k = modelo.vocab_size;
@@ -1262,7 +1421,8 @@ int main(int argc, char** argv) {
         }
         if (status == StatusLeitura::MuitoLonga) {
             std::cout << "Natacha: entrada muito longa (limite de "
-                      << MAX_ENTRADA << " caracteres).\n";
+                      << MAX_ENTRADA << " bytes, cerca de "
+                      << MAX_ENTRADA / 2 << " caracteres acentuados).\n";
             continue;
         }
 
@@ -1331,26 +1491,46 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        // Texto normal: monta o contexto com BOS + histórico + entrada atual.
-        const std::vector<int> entrada_ids =
-            tokenizer.encode(entrada, false, false);
+        // Contrato de turnos treinado (B3/B4): o turno atual e formatado como
+        // "Usuário: <entrada> Natacha:" e o histórico guarda turnos completos
+        // no mesmo formato, com alternância explícita de papéis.
+        const std::vector<int> entrada_ids = tokenizer.encode(
+            "Usuário: " + entrada + " Natacha:", false, false);
+        const std::vector<int> marcador_usuario =
+            tokenizer.encode("Usuário:", false, false);
+        const std::vector<int> marcador_usuario_sem_dois_pontos =
+            tokenizer.encode("Usuário", false, false);
 
-        const std::size_t limite_prompt = static_cast<std::size_t>(
-            std::max(1, modelo.max_seq - opt.max_tokens));
-        const std::size_t limite_texto =
-            limite_prompt > 1 ? limite_prompt - 1 : 0;
+        // 1 token fica para o BOS e 1 para a entrada atual; o restante e
+        // reservado para a geracao. Assim, havendo entrada tokenizada,
+        // prompt_tokens >= 2 (respeitando max_seq).
+        const std::size_t limite_texto = static_cast<std::size_t>(
+            std::max(1, modelo.max_seq - opt.max_tokens - 1));
+
+        // Prioriza a entrada atual: ela reserva ate limite_texto tokens e so
+        // e truncada pelo inicio se sozinha nao couber. O historico ocupa o
+        // espaco restante, descartando primeiro os tokens mais antigos.
+        const std::size_t espaco_entrada =
+            std::min(entrada_ids.size(), limite_texto);
+        const std::size_t inicio_entrada =
+            entrada_ids.size() - espaco_entrada;
+        const std::size_t espaco_historico =
+            limite_texto - espaco_entrada;
+        const std::size_t inicio_historico =
+            historico_ids.size() > espaco_historico
+                ? historico_ids.size() - espaco_historico
+                : 0;
 
         std::vector<int> texto_ids;
         texto_ids.reserve(historico_ids.size() + entrada_ids.size());
-        texto_ids.insert(texto_ids.end(), historico_ids.begin(),
+        texto_ids.insert(texto_ids.end(),
+                         historico_ids.begin() +
+                             static_cast<std::ptrdiff_t>(inicio_historico),
                          historico_ids.end());
-        texto_ids.insert(texto_ids.end(), entrada_ids.begin(),
+        texto_ids.insert(texto_ids.end(),
+                         entrada_ids.begin() +
+                             static_cast<std::ptrdiff_t>(inicio_entrada),
                          entrada_ids.end());
-        if (texto_ids.size() > limite_texto) {
-            texto_ids.erase(texto_ids.begin(),
-                            texto_ids.end() -
-                                static_cast<std::ptrdiff_t>(limite_texto));
-        }
 
         std::vector<int> prompt;
         prompt.reserve(1 + texto_ids.size());
@@ -1370,6 +1550,21 @@ int main(int argc, char** argv) {
             novos.assign(gerado.begin() +
                              static_cast<std::ptrdiff_t>(prompt.size()),
                          gerado.end());
+        }
+        // B4: a geracao ja encerra no EOS. Se o modelo comecar a emitir o
+        // proximo prefixo "Usuário:" antes de encerrar, corta esse prefixo
+        // da resposta exibida e gravada no historico.
+        auto corte_usuario =
+            std::search(novos.begin(), novos.end(), marcador_usuario.begin(),
+                        marcador_usuario.end());
+        if (corte_usuario == novos.end()) {
+            corte_usuario = std::search(
+                novos.begin(), novos.end(),
+                marcador_usuario_sem_dois_pontos.begin(),
+                marcador_usuario_sem_dois_pontos.end());
+        }
+        if (corte_usuario != novos.end()) {
+            novos.erase(corte_usuario, novos.end());
         }
         std::string resposta = trim_copy(tokenizer.decode(novos));
         if (resposta.empty()) {
@@ -1392,9 +1587,12 @@ int main(int argc, char** argv) {
             break;
         }
 
-        // Mantém apenas o texto do usuário no histórico, como na base atual.
+        // B3/B4: guarda o turno completo no contrato treinado
+        // ("Usuário: <entrada> Natacha: <resposta>"), preservando a
+        // alternância explícita de papéis no contexto multi-turno.
         historico_ids.insert(historico_ids.end(), entrada_ids.begin(),
                              entrada_ids.end());
+        historico_ids.insert(historico_ids.end(), novos.begin(), novos.end());
         if (historico_ids.size() > MAX_HISTORICO_TOKENS) {
             historico_ids.erase(
                 historico_ids.begin(),
