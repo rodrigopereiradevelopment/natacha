@@ -123,6 +123,7 @@ docs/assets/galeria/
 *.log
 *.tmp
 *.tgz
+*.tar.gz
 *.zip
 resultado.txt
 src/\[o,
@@ -163,6 +164,8 @@ organizar_repo.sh
 main_train
 main_train_debug
 main_train*
+# Excecao: nao ignorar o espelho CUDA do treinador (historico + futuro backend cuBLAS).
+!src/embeddings/main_train_cuda.cu
 typescript
 
 # Backups de código
