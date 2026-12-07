@@ -16,7 +16,7 @@
 - [x] 2.2 Atualizar o cabeçalho de `docs/arquitetura/fase4.md` (ROADMAP v3.2, ARQUITETURA v2.2, REQUISITOS v3.2) e adicionar nota de transição para as Fases 5/6. Verificação: `grep -n 'ROADMAP.md v3.2\|REQUISITOS.md v3.2\|Fase 5\|Fase 6' docs/arquitetura/fase4.md` retorna as ocorrências.
 - [x] 2.3 Corrigir `docs/visao/glossario.md` para distinguir embeddings `d=64` do Transformer `dim=256` e registrar a Fase 6. Verificação: `grep -n 'dim=256\|d=64\|Fase 6' docs/visao/glossario.md` retorna as ocorrências.
 - [x] 2.4 Avaliar `docs/DIAGRAMAS.md`: adicionar nota de escopo (diagramas da Fase 4; pipeline atual em `STATUS.md`) ou um diagrama da Fase 6. Verificação: `grep -n 'Fase 6' docs/DIAGRAMAS.md` retorna a nota, ou a decisão de não alterar fica registrada no change.
-- [ ] 2.5 Avaliar o RF-34 em `docs/requisitos/requisitos-gerais.md`: manter o critério atual ou refletir treino + checkpoint + inferência. Verificação: `grep -n 'RF-34' docs/requisitos/requisitos-gerais.md` mostra o critério final e a decisão registrada.
+- [x] 2.5 Avaliar o RF-34 em `docs/requisitos/requisitos-gerais.md`: manter o critério atual ou refletir treino + checkpoint + inferência. Verificação: `grep -n 'RF-34' docs/requisitos/requisitos-gerais.md` mostra o critério final e a decisão registrada.
 
 ## 3. Verificação final
 

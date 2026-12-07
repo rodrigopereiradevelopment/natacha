@@ -101,7 +101,11 @@ Não há mudança de comportamento. Criar uma spec artificial só para validar o
 | `docs/DIAGRAMAS.md` | O cabeçalho ancora os diagramas na Fase 4; não indica que o pipeline atual é a Fase 6. | Adicionar nota de escopo (diagramas de classes da Fase 4; pipeline atual em `STATUS.md`) ou diagrama da Fase 6. |
 | `docs/requisitos/requisitos-gerais.md` | RF-34 tem critério de aceite apenas de “forward pass completo”, sem treino/checkpoint/inferência. | Avaliar no apply se o critério deve refletir o pipeline; não é obrigatório para este registro. |
 
-**Estado no working tree (2026-12-04):** as lacunas de `dados/embeddings/README.md`, `docs/arquitetura/fase4.md`, `docs/visao/glossario.md` e `docs/DIAGRAMAS.md` já foram corrigidas. O RF-34 permanece em aberto como decisão de requisito, não como bloqueio do registro documental.
+### Estado no working tree (2026-12-06)
+
+As lacunas de `dados/embeddings/README.md`, `docs/arquitetura/fase4.md`, `docs/visao/glossario.md` e `docs/DIAGRAMAS.md` já foram corrigidas. O RF-34 foi avaliado com as implementações [P8] (loss + backward GPU), [P9] (SGD GPU) e [P12] (loop de treino em lote GPU) já commitadas: o critério atual ("forward pass completo") permanece válido, pois foi satisfeito em [P7]; as novas etapas estendem o pipeline para treino, backward e otimização na GPU, mas não alteram o requisito funcional fundamental do Transformer. A decisão de manter o critério atual fica registrada; nenhuma mudança no `docs/requisitos/requisitos-gerais.md` é necessária para o RF-34.
+
+O RF-34 permanece em aberto como decisão de requisito, não como bloqueio do registro documental.
 
 ### Preservados como históricos ou de longo prazo (sem alteração)
 
