@@ -1181,6 +1181,63 @@ bool load_config(const std::string& caminho, ModelConfig& cfg) {
     return cfg.vocab > 0 && cfg.dim > 0 && cfg.layers > 0 && cfg.max_seq > 0;
 }
 
+// Estado de treino salvo junto do checkpoint (opcional). Checkpoints antigos
+// nao tem estes campos e continuam validos: os defaults abaixo sao usados.
+struct TrainState {
+    long tokens_treinados = 0;  // gtok global (tokens vistos no treino)
+    long step = 0;              // passos de otimizador concluidos
+    int epoch = 0;              // epoca global concluida/iniciada
+    float lr = 0.0f;            // learning rate corrente
+    long dataset_offset = 0;    // tokens do corpus ja consumidos
+};
+
+// Le os campos de estado do .json do checkpoint. Campos ausentes mantem o
+// default, entao um config antigo (so arquitetura) tambem e aceito.
+bool load_train_state(const std::string& caminho, TrainState& ts) {
+    std::ifstream f(caminho);
+    if (!f) return false;
+
+    json j;
+    try {
+        f >> j;
+    } catch (const std::exception& e) {
+        std::cerr << "AVISO: estado de treino invalido em " << caminho << ": "
+                  << e.what() << std::endl;
+        return false;
+    }
+
+    // Config antigo (so arquitetura): nao ha estado de treino para retomar.
+    if (j.find("tokens_treinados") == j.end()) {
+        return false;
+    }
+
+    auto get_long = [&](const char* k, long def) -> long {
+        auto it = j.find(k);
+        if (it == j.end() || it->is_null()) return def;
+        try {
+            return it->get<long>();
+        } catch (const std::exception&) {
+            return def;
+        }
+    };
+    auto get_float = [&](const char* k, float def) -> float {
+        auto it = j.find(k);
+        if (it == j.end() || it->is_null()) return def;
+        try {
+            return it->get<float>();
+        } catch (const std::exception&) {
+            return def;
+        }
+    };
+
+    ts.tokens_treinados = get_long("tokens_treinados", 0);
+    ts.step = get_long("step", 0);
+    ts.epoch = static_cast<int>(get_long("epoch", 0));
+    ts.lr = get_float("lr", 0.0f);
+    ts.dataset_offset = get_long("dataset_offset", 0);
+    return true;
+}
+
 // ============================================================================
 // Modelo
 // ============================================================================
@@ -1421,18 +1478,29 @@ struct Model {
         return out.good();
     }
 
-    std::string config_json_string() const {
-        std::ostringstream os;
-        os << std::setw(2) << json{
+    // JSON do checkpoint. Sempre inclui a arquitetura (lida por load_config);
+    // quando `ts` e fornecido, acrescenta o estado de treino para retomada.
+    std::string config_json_string(const TrainState* ts = nullptr) const {
+        json j = {
             {"vocab_size", vocab},
             {"dim", dim},
             {"layers", layers},
             {"max_seq", max_seq}
-        } << std::endl;
+        };
+        if (ts) {
+            j["tokens_treinados"] = ts->tokens_treinados;
+            j["step"] = ts->step;
+            j["epoch"] = ts->epoch;
+            j["lr"] = ts->lr;
+            j["dataset_offset"] = ts->dataset_offset;
+        }
+        std::ostringstream os;
+        os << std::setw(2) << j << std::endl;
         return os.str();
     }
 
-    bool save_pesos(const std::string& caminho) const {
+    bool save_pesos(const std::string& caminho,
+                    const TrainState* ts = nullptr) const {
         std::ofstream out(caminho, std::ios::binary);
         if (!out) {
             std::cerr << "ERRO: nao conseguiu abrir " << caminho << " para escrita." << std::endl;
@@ -1464,7 +1532,7 @@ struct Model {
                       << " para escrita." << std::endl;
             return false;
         }
-        cfg << config_json_string();
+        cfg << config_json_string(ts);
         cfg.flush();
         if (!cfg.good()) {
             std::cerr << "ERRO: falha ao escrever " << config_path << "." << std::endl;
@@ -1481,7 +1549,8 @@ struct Model {
 
     // Checkpoint periodico: grava .bin e .json em arquivos temporarios no
     // mesmo diretorio e so entao renomeia ambos para os caminhos finais.
-    bool save_pesos_atomic(const std::string& caminho) const {
+    bool save_pesos_atomic(const std::string& caminho,
+                           const TrainState* ts = nullptr) const {
         const std::string pid = std::to_string(static_cast<long long>(::getpid()));
         const std::string config_path = caminho + ".json";
         const std::string tmp_bin = caminho + ".tmp." + pid;
@@ -1522,7 +1591,7 @@ struct Model {
             if (!cfg) {
                 return falhar("nao conseguiu abrir " + tmp_json + " para escrita");
             }
-            cfg << config_json_string();
+            cfg << config_json_string(ts);
             cfg.flush();
             if (!cfg.good()) {
                 return falhar("falha ao escrever " + tmp_json);
@@ -1717,6 +1786,124 @@ struct Model {
         return true;
     }
 };
+
+// ============================================================================
+// Checkpoints versionados (marcos + latest + poda)
+// ============================================================================
+
+// Copia um arquivo de forma atomica: grava num .tmp no mesmo diretorio e so
+// entao renomeia para o destino final.
+bool copy_file_atomic(const std::string& origem, const std::string& destino) {
+    std::error_code ec;
+    const std::string tmp =
+        destino + ".tmp." + std::to_string(static_cast<long long>(::getpid()));
+
+    std::filesystem::copy_file(
+        origem, tmp, std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) {
+        std::cerr << "ERRO: checkpoint: copia " << origem << " -> " << destino
+                  << " falhou: " << ec.message() << std::endl;
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp, rm_ec);
+        return false;
+    }
+
+    std::filesystem::rename(tmp, destino, ec);
+    if (ec) {
+        std::cerr << "ERRO: checkpoint: rename " << tmp << " -> " << destino
+                  << " falhou: " << ec.message() << std::endl;
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp, rm_ec);
+        return false;
+    }
+    return true;
+}
+
+// Remove marcos antigos <stem>_tok_<gtok><ext>, mantendo os `manter` maiores.
+// O .json correspondente de cada marco removido tambem e apagado.
+void podar_checkpoints(const std::filesystem::path& dir,
+                       const std::string& stem, const std::string& ext,
+                       int manter) {
+    if (manter <= 0) return;
+
+    const std::string prefixo = stem + "_tok_";
+    struct Marco {
+        long tok;
+        std::filesystem::path bin;
+    };
+    std::vector<Marco> marcos;
+
+    std::error_code ec;
+    for (const auto& entrada : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) break;
+        if (!entrada.is_regular_file()) continue;
+
+        const std::string nome = entrada.path().filename().string();
+        if (nome.size() <= prefixo.size() + ext.size()) continue;
+        if (nome.compare(0, prefixo.size(), prefixo) != 0) continue;
+        if (ext.size() > nome.size() ||
+            nome.compare(nome.size() - ext.size(), ext.size(), ext) != 0) {
+            continue;
+        }
+
+        const std::string meio = nome.substr(
+            prefixo.size(), nome.size() - prefixo.size() - ext.size());
+        try {
+            size_t pos = 0;
+            const long tok = std::stol(meio, &pos);
+            if (pos != meio.size()) continue;
+            marcos.push_back({tok, entrada.path()});
+        } catch (const std::exception&) {
+            continue;
+        }
+    }
+
+    std::sort(marcos.begin(), marcos.end(),
+              [](const Marco& a, const Marco& b) { return a.tok > b.tok; });
+
+    for (size_t i = static_cast<size_t>(manter); i < marcos.size(); ++i) {
+        std::error_code rm_ec;
+        std::filesystem::remove(marcos[i].bin, rm_ec);
+        rm_ec.clear();
+        std::filesystem::remove(marcos[i].bin.string() + ".json", rm_ec);
+        std::cout << "[checkpoint] podado marco antigo: " << marcos[i].bin
+                  << std::endl;
+    }
+}
+
+// Salva um checkpoint completo:
+//   1) caminho principal (--save-pesos), compatibilidade;
+//   2) marco versionado <stem>_tok_<gtok><ext> + .json;
+//   3) copia atomica para <stem>_latest<ext> + .json;
+//   4) poda os marcos antigos, mantendo os `manter` mais recentes.
+bool salvar_checkpoint_versionado(Model& model,
+                                  const std::string& save_pesos_path,
+                                  const TrainState& ts, int manter) {
+    const std::filesystem::path base(save_pesos_path);
+    const std::filesystem::path dir =
+        base.parent_path().empty() ? std::filesystem::path(".")
+                                   : base.parent_path();
+    const std::string stem = base.stem().string();
+    const std::string ext = base.extension().string();
+
+    const std::string versionado_bin =
+        (dir / (stem + "_tok_" + std::to_string(ts.tokens_treinados) + ext))
+            .string();
+    const std::string latest_bin = (dir / (stem + "_latest" + ext)).string();
+
+    if (!model.save_pesos_atomic(save_pesos_path, &ts)) return false;
+    if (!model.save_pesos_atomic(versionado_bin, &ts)) return false;
+
+    if (!copy_file_atomic(versionado_bin, latest_bin)) return false;
+    if (!copy_file_atomic(versionado_bin + ".json", latest_bin + ".json")) {
+        return false;
+    }
+
+    podar_checkpoints(dir, stem, ext, manter);
+    return true;
+}
+
+// ============================================================================
 // CudaModelBuffers — definicoes (apos Model, para conter referencias a Model)
 // ============================================================================
 
@@ -4771,14 +4958,40 @@ static bool cuda_verify_p9(Model&, CudaModelBuffers&, cublasHandle_t_stub,
 // Data
 // ============================================================================
 
+// Estatisticas de carregamento usadas para calcular o dataset_offset.
+struct LoadStats {
+    long tokens_lidos = 0;       // tokens codificados ate parar (inclui pulados)
+    long tokens_carregados = 0;  // tokens efetivamente no vetor de sequencias
+    long sequencias = 0;
+};
+
+// Carrega e tokeniza o corpus em streaming.
+//
+// `skip_tokens` pula as primeiras sequencias ate acumular esse numero de
+// tokens (aproximado: pode parar no meio de uma linha). `max_load_tokens > 0`
+// limita quantos tokens entram na RAM, permitindo treinar por chunks. Com os
+// defaults (0, 0) o comportamento e o original: carrega o arquivo inteiro.
 std::vector<std::vector<int>> load_data(const std::string& path,
-                                        BPETokenizer& tk, int max_seq) {
+                                        BPETokenizer& tk, int max_seq,
+                                        long skip_tokens = 0,
+                                        long max_load_tokens = 0,
+                                        LoadStats* stats = nullptr) {
     std::vector<std::vector<int>> seqs;
     std::ifstream f(path);
+    if (!f) {
+        std::cerr << "ERRO: nao conseguiu abrir o corpus " << path << std::endl;
+        return seqs;
+    }
+
     std::string line;
-    int64_t lidos = 0;
+    long lidos = 0;       // tokens codificados (inclui pulados)
+    long carregados = 0;  // tokens no vetor
+    long linhas = 0;
+    bool pulando = skip_tokens > 0;
+
     while (std::getline(f, line)) {
         if (line.empty()) continue;
+
         auto ids = tk.encode(line);
         // T3: se a sequencia excede max_seq e termina em EOS, o resize
         // descartaria o EOS. Preserva-o na ultima posicao (max_seq - 1).
@@ -4787,15 +5000,51 @@ std::vector<std::vector<int>> load_data(const std::string& path,
             ids.resize(max_seq);
             if (terminava_em_eos && max_seq > 0) ids[max_seq - 1] = tk.eos_id;
         }
-        if ((int)ids.size() > 2) seqs.push_back(ids);
-        lidos++;
-        if (lidos % 10000 == 0) {
-            std::cout << "[carregando] " << lidos << " sequencias lidas, "
-                      << seqs.size() << " validas" << std::endl;
+
+        lidos += (long)ids.size();
+        linhas++;
+
+        if (pulando) {
+            if (lidos <= skip_tokens) {
+                if (linhas % 10000 == 0) {
+                    std::cout << "[carregando] pulando: " << lidos
+                              << " tokens lidos..." << std::flush;
+                }
+                continue;
+            }
+            pulando = false;
+            std::cout << "[carregando] retomando em ~" << lidos
+                      << " tokens (offset pedido " << skip_tokens << ")"
+                      << std::endl;
+        }
+
+        if ((int)ids.size() > 2) {
+            seqs.push_back(ids);
+            carregados += (long)ids.size();
+        }
+
+        if (linhas % 10000 == 0) {
+            std::cout << "[carregando] " << linhas << " sequencias lidas, "
+                      << seqs.size() << " validas, " << carregados
+                      << " tokens" << std::endl;
+        }
+
+        if (max_load_tokens > 0 && carregados >= max_load_tokens) {
+            std::cout << "[carregando] limite de chunk atingido: "
+                      << carregados << " tokens carregados" << std::endl;
+            break;
         }
     }
+
     std::cout << "[carregando] Concluido: " << seqs.size()
-              << " sequencias validas de " << lidos << " linhas" << std::endl;
+              << " sequencias validas, " << carregados
+              << " tokens carregados, " << lidos << " tokens lidos" << std::endl;
+
+    if (stats) {
+        stats->tokens_lidos = lidos;
+        stats->tokens_carregados = carregados;
+        stats->sequencias = (long)seqs.size();
+    }
     return seqs;
 }
 
@@ -4816,6 +5065,10 @@ int main(int argc, char** argv) {
     bool pesos_explicit = false;
     std::string save_pesos_path;
     std::string init_pesos_path;
+    long skip_tokens = 0;
+    bool skip_tokens_explicit = false;
+    long max_load_tokens = 0;
+    int keep_checkpoints = 3;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -4858,8 +5111,34 @@ int main(int argc, char** argv) {
         else if (a == "--lr" && i + 1 < argc) lr = std::stof(argv[++i]);
         else if (a == "--max-seq" && i + 1 < argc) max_seq = std::stoi(argv[++i]);
         else if (a == "--max-tokens" && i + 1 < argc) max_tokens = std::stol(argv[++i]);
+        else if (a == "--skip-tokens" && i + 1 < argc) {
+            skip_tokens = std::stol(argv[++i]);
+            skip_tokens_explicit = true;
+        }
+        else if (a == "--max-load-tokens" && i + 1 < argc) {
+            max_load_tokens = std::stol(argv[++i]);
+        }
+        else if (a == "--keep-checkpoints" && i + 1 < argc) {
+            keep_checkpoints = std::stoi(argv[++i]);
+        }
         else if (a == "--save-pesos" && i + 1 < argc) save_pesos_path = argv[++i];
         else if (a == "--eval-only" || a == "--avaliar") eval_only = true;
+    }
+
+    if (skip_tokens < 0) {
+        std::cerr << "ERRO: --skip-tokens exige um inteiro nao negativo."
+                  << std::endl;
+        return 2;
+    }
+    if (max_load_tokens < 0) {
+        std::cerr << "ERRO: --max-load-tokens exige um inteiro nao negativo."
+                  << std::endl;
+        return 2;
+    }
+    if (keep_checkpoints < 0) {
+        std::cerr << "ERRO: --keep-checkpoints exige um inteiro nao negativo."
+                  << std::endl;
+        return 2;
     }
 
     if (save_every > 0 && !eval_only && save_pesos_path.empty()) {
@@ -4982,8 +5261,36 @@ int main(int argc, char** argv) {
         }
     }
 
-    auto data = load_data(treino, tk, max_seq);
-    std::cout << "Sequências: " << data.size() << "\n";
+    // Retomada: le tokens_treinados/step/epoch/lr/dataset_offset do .json.
+    TrainState train_state;
+    if (!init_pesos_path.empty()) {
+        TrainState init_state;
+        if (load_train_state(init_pesos_path + ".json", init_state)) {
+            train_state = init_state;
+            std::cout << "[resume] tokens_treinados=" << train_state.tokens_treinados
+                      << " step=" << train_state.step
+                      << " epoch=" << train_state.epoch
+                      << " lr=" << train_state.lr
+                      << " dataset_offset=" << train_state.dataset_offset
+                      << std::endl;
+        } else {
+            std::cout << "[resume] checkpoint sem estado de treino; "
+                         "contadores comecam do zero." << std::endl;
+        }
+    }
+    if (!skip_tokens_explicit && train_state.dataset_offset > 0) {
+        skip_tokens = train_state.dataset_offset;
+        std::cout << "[resume] --skip-tokens automatico do checkpoint: "
+                  << skip_tokens << std::endl;
+    }
+
+    LoadStats load_stats;
+    auto data = load_data(treino, tk, max_seq, skip_tokens, max_load_tokens,
+                          &load_stats);
+    std::cout << "Sequências: " << data.size()
+              << " | tokens carregados=" << load_stats.tokens_carregados
+              << " | skip_tokens=" << skip_tokens
+              << " | max_load_tokens=" << max_load_tokens << "\n";
 
     Model model(tk.vocab_size, 256, 4, 128);
     if (!init_pesos_path.empty() && !model.load_pesos(init_pesos_path)) {
@@ -5049,28 +5356,54 @@ int main(int argc, char** argv) {
 #endif  // __CUDACC__
 
     const int batch_size = std::max(1, batch);
-    long gtok = 0;
-    int step = 0;
+    long gtok = train_state.tokens_treinados;
+    const long tokens_inicio = gtok;  // --max-tokens conta a partir daqui
+    int step = static_cast<int>(train_state.step);
+    const int epoch_base = train_state.epoch;
+    int ultima_epoca = train_state.epoch;
     long next_save_tok = save_every;
+    if (save_every > 0) {
+        next_save_tok = ((gtok / save_every) + 1) * save_every;
+    }
+
+    // Monta o TrainState corrente para gravar no checkpoint. O dataset_offset
+    // avanca pelos tokens treinados nesta execucao (limitado ao chunk lido).
+    auto estado_atual = [&](int epoca_global) {
+        TrainState ts;
+        ts.tokens_treinados = gtok;
+        ts.step = step;
+        ts.epoch = epoca_global;
+        ts.lr = lr;
+        long avancou = gtok - tokens_inicio;
+        if (avancou < 0) avancou = 0;
+        if (load_stats.tokens_carregados > 0 &&
+            avancou > load_stats.tokens_carregados) {
+            avancou = load_stats.tokens_carregados;
+        }
+        ts.dataset_offset = skip_tokens + avancou;
+        return ts;
+    };
 
 #ifdef __CUDACC__
     // Loop de treino na GPU: forward_device + loss_backward_device +
     // sgd_step_device por lote, com sincronizacao de pesos para o host.
-    for (int ep = 1; ep <= epochs && gtok < max_tokens; ++ep) {
+    for (int ep = 1; ep <= epochs && (gtok - tokens_inicio) < max_tokens; ++ep) {
+        const int epoca_global = epoch_base + ep;
+        ultima_epoca = epoca_global;
         double eloss = 0;
         int cnt = 0;
         int next_print = 100;
-        std::mt19937 rng(ep);
+        std::mt19937 rng(epoca_global);
         std::shuffle(data.begin(), data.end(), rng);
         auto st = std::chrono::steady_clock::now();
-        for (size_t i = 0; i < data.size() && gtok < max_tokens; ) {
+        for (size_t i = 0; i < data.size() && (gtok - tokens_inicio) < max_tokens; ) {
             // T4: monta o lote (o ultimo pode ser parcial) respeitando
             // max_tokens, como no loop por sequencia anterior.
             size_t fim = i;
             long gtok_lote = gtok;
             while (fim < data.size() &&
                    static_cast<int>(fim - i) < batch_size &&
-                   gtok_lote < max_tokens) {
+                   (gtok_lote - tokens_inicio) < max_tokens) {
                 gtok_lote += data[fim].size();
                 ++fim;
             }
@@ -5099,22 +5432,25 @@ int main(int argc, char** argv) {
 
             if (cnt >= next_print) {
                 std::cout << "  tok=" << gtok << " loss=" << std::setprecision(4)
-                          << eloss / cnt << " batch=" << bs << "\n";
+                          << eloss / cnt << " batch=" << bs << std::endl;
                 while (next_print <= cnt) next_print += 100;
             }
             if (save_every > 0 && gtok >= next_save_tok) {
                 // Sincroniza pesos atualizados na device com o Model CPU antes
                 // de salvar o checkpoint NATC v1.
                 buffers.download_weights(model);
-                std::cout << "[checkpoint] tok=" << gtok << " salvando em: "
-                          << save_pesos_path << "\n";
-                if (!model.save_pesos_atomic(save_pesos_path)) {
+                const TrainState ckpt_state = estado_atual(epoca_global);
+                std::cout << "[checkpoint] tok=" << gtok << " salvando: "
+                          << save_pesos_path << std::endl;
+                if (!salvar_checkpoint_versionado(model, save_pesos_path,
+                                                  ckpt_state, keep_checkpoints)) {
                     std::cerr << "ERRO: falha no salvamento periodico em tok="
                               << gtok << "; encerrando." << std::endl;
                     return 1;
                 }
                 std::cout << "[checkpoint] tok=" << gtok << " salvo: "
-                          << save_pesos_path << "\n";
+                          << save_pesos_path << " (latest + marco _tok_"
+                          << gtok << ")" << std::endl;
                 while (next_save_tok <= gtok) {
                     if (next_save_tok > std::numeric_limits<long>::max() - save_every) {
                         next_save_tok = 0;
@@ -5128,8 +5464,8 @@ int main(int argc, char** argv) {
         double secs = std::chrono::duration<double>(en - st).count();
         std::cout << "Epoch " << ep << " loss=" << std::setprecision(4)
                   << (cnt ? eloss / cnt : 0.0)
-                  << " tok=" << gtok << " " << secs << "s\n";
-        if (gtok >= max_tokens) break;
+                  << " tok=" << gtok << " " << secs << "s" << std::endl;
+        if ((gtok - tokens_inicio) >= max_tokens) break;
 
         std::vector<int> prompt = {tk.bos_id};
         auto gen = model.generate(prompt, 30);
@@ -5137,21 +5473,23 @@ int main(int argc, char** argv) {
     }
 #else
     // Loop de treino na CPU (sem CUDA): mantem o caminho original.
-    for (int ep = 1; ep <= epochs && gtok < max_tokens; ++ep) {
+    for (int ep = 1; ep <= epochs && (gtok - tokens_inicio) < max_tokens; ++ep) {
+        const int epoca_global = epoch_base + ep;
+        ultima_epoca = epoca_global;
         double eloss = 0;
         int cnt = 0;
         int next_print = 100;
-        std::mt19937 rng(ep);
+        std::mt19937 rng(epoca_global);
         std::shuffle(data.begin(), data.end(), rng);
         auto st = std::chrono::steady_clock::now();
-        for (size_t i = 0; i < data.size() && gtok < max_tokens; ) {
+        for (size_t i = 0; i < data.size() && (gtok - tokens_inicio) < max_tokens; ) {
             // T4: monta o lote (o ultimo pode ser parcial) respeitando
             // max_tokens, como no loop por sequencia anterior.
             size_t fim = i;
             long gtok_lote = gtok;
             while (fim < data.size() &&
                    static_cast<int>(fim - i) < batch_size &&
-                   gtok_lote < max_tokens) {
+                   (gtok_lote - tokens_inicio) < max_tokens) {
                 gtok_lote += data[fim].size();
                 ++fim;
             }
@@ -5174,19 +5512,22 @@ int main(int argc, char** argv) {
 
             if (cnt >= next_print) {
                 std::cout << "  tok=" << gtok << " loss=" << std::setprecision(4)
-                          << eloss / cnt << " batch=" << bs << "\n";
+                          << eloss / cnt << " batch=" << bs << std::endl;
                 while (next_print <= cnt) next_print += 100;
             }
             if (save_every > 0 && gtok >= next_save_tok) {
-                std::cout << "[checkpoint] tok=" << gtok << " salvando em: "
-                          << save_pesos_path << "\n";
-                if (!model.save_pesos_atomic(save_pesos_path)) {
+                const TrainState ckpt_state = estado_atual(epoca_global);
+                std::cout << "[checkpoint] tok=" << gtok << " salvando: "
+                          << save_pesos_path << std::endl;
+                if (!salvar_checkpoint_versionado(model, save_pesos_path,
+                                                  ckpt_state, keep_checkpoints)) {
                     std::cerr << "ERRO: falha no salvamento periodico em tok="
                               << gtok << "; encerrando." << std::endl;
                     return 1;
                 }
                 std::cout << "[checkpoint] tok=" << gtok << " salvo: "
-                          << save_pesos_path << "\n";
+                          << save_pesos_path << " (latest + marco _tok_"
+                          << gtok << ")" << std::endl;
                 while (next_save_tok <= gtok) {
                     if (next_save_tok > std::numeric_limits<long>::max() - save_every) {
                         next_save_tok = 0;
@@ -5200,8 +5541,8 @@ int main(int argc, char** argv) {
         double secs = std::chrono::duration<double>(en - st).count();
         std::cout << "Epoch " << ep << " loss=" << std::setprecision(4)
                   << (cnt ? eloss / cnt : 0.0)
-                  << " tok=" << gtok << " " << secs << "s\n";
-        if (gtok >= max_tokens) break;
+                  << " tok=" << gtok << " " << secs << "s" << std::endl;
+        if ((gtok - tokens_inicio) >= max_tokens) break;
 
         std::vector<int> prompt = {tk.bos_id};
         auto gen = model.generate(prompt, 30);
@@ -5218,11 +5559,25 @@ int main(int argc, char** argv) {
     }
 
     if (!save_pesos_path.empty()) {
-        if (!model.save_pesos(save_pesos_path)) {
+#ifdef __CUDACC__
+        // Garante que o host Model tenha os pesos atualizados da GPU antes do
+        // salvamento final (o ultimo lote pode nao ter disparado checkpoint).
+        buffers.download_weights(model);
+#endif
+        const TrainState final_state = estado_atual(ultima_epoca);
+        const bool ok = (save_every > 0)
+            ? salvar_checkpoint_versionado(model, save_pesos_path,
+                                           final_state, keep_checkpoints)
+            : model.save_pesos_atomic(save_pesos_path, &final_state);
+        if (!ok) {
             std::cerr << "ERRO: falha ao salvar os pesos finais em "
                       << save_pesos_path << std::endl;
             return 1;
         }
+        std::cout << "Pesos finais salvos em: " << save_pesos_path
+                  << " (tokens_treinados=" << final_state.tokens_treinados
+                  << ", dataset_offset=" << final_state.dataset_offset << ")"
+                  << std::endl;
     }
 
     return 0;

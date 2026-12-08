@@ -2,18 +2,24 @@
 # scripts/treino/montar_treino_final.py
 # Monta o arquivo de treino final misturando GigaVerbo limpo + Lore da Natacha.
 #
-# O GigaVerbo é lido em streaming e cortado em blocos de parágrafo:
-# cada linha não vazia é um parágrafo; linhas maiores que
-# --max-palavras-por-bloco são divididas. O limite --max-gigaverbo-tokens
-# conta palavras e funciona mesmo em arquivos sem linhas vazias (caso do
-# gigaverbo_50M_limpo.txt).
+# Leitura 100% streaming: o GigaVerbo NUNCA e carregado inteiro na RAM.
+# Cada linha nao vazia e um paragrafo; paragrafos maiores que
+# --max-palavras-por-bloco sao divididos. Os blocos ficam numa janela movel de
+# --janela-embaralhamento blocos, sao embaralhados e gravados direto no arquivo
+# de saida (uma sequencia por linha, com "\n" simples).
+#
+# O Lore e intercalado na proporcao --lore-proporcao (fracao de blocos de lore
+# no total). Por padrao cada bloco de lore e usado no maximo uma vez; use
+# --lore-repetir para reciclar o Lore quando a proporcao exigir mais blocos.
 #
 # Uso:
 #   python3 scripts/treino/montar_treino_final.py \
-#       --gigaverbo dados/embeddings/limpo/gigaverbo_50M_limpo.txt \
+#       --gigaverbo dados/embeddings/limpo/gigaverbo_1b_limpo_final.txt \
 #       --lore-dir dados/embeddings/aprovado/fase6 \
-#       --saida dados/embeddings/treino_final.txt \
-#       --max-gigaverbo-tokens 5000000
+#       --saida dados/embeddings/treino_final_1b.txt \
+#       --max-gigaverbo-tokens 1006112576 \
+#       --lore-proporcao 0.01 \
+#       --janela-embaralhamento 10000
 
 from __future__ import annotations
 
@@ -22,31 +28,19 @@ import random
 from pathlib import Path
 
 
-def ler_arquivo(caminho: Path) -> str:
-    with open(caminho, "r", encoding="utf-8") as f:
-        return f.read()
-
-
-def contar_palavras(texto: str) -> int:
-    return len(texto.split())
-
-
-def carregar_gigaverbo(
+def iter_blocos_gigaverbo(
     caminho: Path,
-    max_palavras: int,
     max_palavras_por_bloco: int,
-) -> tuple[list[str], int]:
-    """Lê o GigaVerbo em streaming e corta em blocos de parágrafo.
+    max_palavras: int,
+):
+    """Gera ``(texto, n_palavras)`` do GigaVerbo em streaming.
 
-    Cada linha não vazia é tratada como um parágrafo (o GigaVerbo limpo tem
-    um documento/comentário por linha e nenhuma linha vazia). Linhas maiores
-    que ``max_palavras_por_bloco`` são divididas em blocos desse tamanho.
-
-    O orçamento ``max_palavras`` é global: o último bloco pode ser truncado
-    para não ultrapassar o limite. Retorna ``(blocos, palavras_usadas)``.
+    O orcamento ``max_palavras`` e global e conta palavras. Use ``0`` (ou
+    negativo) para nao limitar. O ultimo bloco pode ser truncado para nao
+    ultrapassar o limite.
     """
-    blocos: list[str] = []
     total = 0
+    sem_limite = max_palavras <= 0
 
     with open(caminho, "r", encoding="utf-8") as f:
         for linha in f:
@@ -56,84 +50,185 @@ def carregar_gigaverbo(
 
             palavras = linha.split()
             for inicio in range(0, len(palavras), max_palavras_por_bloco):
-                if total >= max_palavras:
-                    return blocos, total
+                if not sem_limite and total >= max_palavras:
+                    return
 
                 trecho = palavras[inicio:inicio + max_palavras_por_bloco]
-                restante = max_palavras - total
-                if len(trecho) > restante:
-                    trecho = trecho[:restante]
+                if not sem_limite:
+                    restante = max_palavras - total
+                    if len(trecho) > restante:
+                        trecho = trecho[:restante]
 
-                blocos.append(" ".join(trecho))
+                if not trecho:
+                    continue
+
                 total += len(trecho)
+                yield " ".join(trecho), len(trecho)
 
-                if total >= max_palavras:
-                    return blocos, total
-
-    return blocos, total
+                if not sem_limite and total >= max_palavras:
+                    return
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description="Monta arquivo de treino final (GigaVerbo + Lore).")
+def carregar_blocos_lore(
+    lore_dir: Path,
+    max_palavras_por_bloco: int,
+) -> list[tuple[str, int]]:
+    """Le os arquivos de Lore e devolve blocos ``(texto, n_palavras)``."""
+    blocos: list[tuple[str, int]] = []
+    for caminho in sorted(lore_dir.glob("*.txt")):
+        with open(caminho, "r", encoding="utf-8") as f:
+            for linha in f:
+                linha = linha.strip()
+                if not linha:
+                    continue
+
+                palavras = linha.split()
+                for inicio in range(0, len(palavras), max_palavras_por_bloco):
+                    trecho = palavras[inicio:inicio + max_palavras_por_bloco]
+                    if trecho:
+                        blocos.append((" ".join(trecho), len(trecho)))
+    return blocos
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="Monta arquivo de treino final (GigaVerbo + Lore) em streaming."
+    )
     ap.add_argument("--gigaverbo", type=Path, required=True,
-                    help="Arquivo GigaVerbo limpo (50M tokens)")
+                    help="Arquivo GigaVerbo limpo (ex.: gigaverbo_1b_limpo_final.txt)")
     ap.add_argument("--lore-dir", type=Path, required=True,
-                    help="Diretório com arquivos de Lore da Natacha")
+                    help="Diretorio com arquivos .txt de Lore da Natacha")
     ap.add_argument("--saida", type=Path, required=True,
-                    help="Arquivo de saída do treino final")
+                    help="Arquivo de saida do treino final")
     ap.add_argument("--max-gigaverbo-tokens", type=int, default=1_000_000,
-                    help="Máximo de palavras do GigaVerbo (proxy de tokens; padrao: 1M)")
+                    help="Maximo de palavras do GigaVerbo (0 = sem limite; padrao: 1M)")
     ap.add_argument("--max-palavras-por-bloco", type=int, default=128,
-                    help="Máximo de palavras por bloco de parágrafo (padrao: 128)")
+                    help="Maximo de palavras por bloco/paragrafo (padrao: 128)")
+    ap.add_argument("--lore-proporcao", type=float, default=0.01,
+                    help="Fracao alvo de blocos de Lore no total, em [0, 1) (padrao: 0.01)")
+    ap.add_argument("--janela-embaralhamento", type=int, default=10_000,
+                    help="Blocos por janela movel embaralhada (padrao: 10000)")
+    ap.add_argument("--lore-repetir", action="store_true",
+                    help="Recicla o Lore quando a proporcao exigir mais blocos do que existem")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
+    if args.max_palavras_por_bloco <= 0:
+        print("Erro: --max-palavras-por-bloco deve ser > 0.")
+        return 2
+    if args.janela_embaralhamento <= 0:
+        print("Erro: --janela-embaralhamento deve ser > 0.")
+        return 2
+    if not (0.0 <= args.lore_proporcao < 1.0):
+        print("Erro: --lore-proporcao deve estar em [0, 1).")
+        return 2
+    if not args.gigaverbo.is_file():
+        print(f"Erro: arquivo GigaVerbo nao encontrado: {args.gigaverbo}")
+        return 1
+    if not args.lore_dir.is_dir():
+        print(f"Erro: diretorio de Lore nao encontrado: {args.lore_dir}")
+        return 1
+
     rng = random.Random(args.seed)
 
-    # --- Carrega Lore ---
-    lore_files = sorted(args.lore_dir.glob("*.txt"))
-    if not lore_files:
-        print(f"Erro: nenhum arquivo .txt encontrado em {args.lore_dir}")
-        return
-
-    lore_textos = []
-    for f in lore_files:
-        texto = ler_arquivo(f).strip()
-        if texto:
-            lore_textos.append(texto)
-
-    lore_total = " ".join(lore_textos)
-    lore_palavras = contar_palavras(lore_total)
-    print(f"Lore: {len(lore_files)} arquivos, {lore_palavras:,} palavras")
-
-    # --- Carrega GigaVerbo (streaming, em blocos de parágrafo) ---
-    print(f"Lendo GigaVerbo (limite {args.max_gigaverbo_tokens:,} palavras, "
-          f"blocos de até {args.max_palavras_por_bloco} palavras)...")
-    gv_blocos, gv_palavras = carregar_gigaverbo(
-        args.gigaverbo,
-        args.max_gigaverbo_tokens,
-        args.max_palavras_por_bloco,
+    lore_blocos = carregar_blocos_lore(
+        args.lore_dir, args.max_palavras_por_bloco
     )
-    print(f"GigaVerbo: {len(gv_blocos):,} blocos, {gv_palavras:,} palavras "
-          f"(limite {args.max_gigaverbo_tokens:,})")
+    lore_palavras_disponiveis = sum(n for _, n in lore_blocos)
+    print(
+        f"Lore: {len(lore_blocos):,} blocos, "
+        f"{lore_palavras_disponiveis:,} palavras",
+        flush=True,
+    )
 
-    # --- Mistura: embaralha blocos de ambos ---
-    todos_blocos = gv_blocos + lore_textos
-    rng.shuffle(todos_blocos)
+    # Blocos de Lore injetados por bloco de GigaVerbo para atingir a fracao
+    # alvo: p = lore / (gv + lore)  =>  lore/gv = p / (1 - p).
+    if lore_blocos and args.lore_proporcao > 0.0:
+        lore_por_gv = args.lore_proporcao / (1.0 - args.lore_proporcao)
+    else:
+        lore_por_gv = 0.0
+
+    janela: list[str] = []
+    janela_max = args.janela_embaralhamento
+
+    gv_blocos_n = 0
+    gv_palavras = 0
+    lore_blocos_n = 0
+    lore_palavras = 0
+    lore_idx = 0
+    lore_esgotado = False
+    prox_lore = 1.0
+
+    def gravar_janela(f_out) -> None:
+        rng.shuffle(janela)
+        for bloco in janela:
+            f_out.write(bloco + "\n")
+        janela.clear()
+
+    print(
+        f"Lendo GigaVerbo (limite {args.max_gigaverbo_tokens:,} palavras, "
+        f"blocos de ate {args.max_palavras_por_bloco} palavras, "
+        f"janela {janela_max:,})...",
+        flush=True,
+    )
 
     args.saida.parent.mkdir(parents=True, exist_ok=True)
-    with open(args.saida, "w", encoding="utf-8") as f:
-        for bloco in todos_blocos:
-            f.write(bloco + "\n\n")
+    with open(args.saida, "w", encoding="utf-8") as f_out:
+        for bloco, n_palavras in iter_blocos_gigaverbo(
+            args.gigaverbo,
+            args.max_palavras_por_bloco,
+            args.max_gigaverbo_tokens,
+        ):
+            janela.append(bloco)
+            gv_blocos_n += 1
+            gv_palavras += n_palavras
 
-    total_palavras = contar_palavras(" ".join(todos_blocos))
-    print(f"\n=== Treino final montado ===")
-    print(f"Saída: {args.saida}")
-    print(f"Total de blocos: {len(todos_blocos):,}")
+            # Injeta Lore proporcionalmente, sem repetir por padrao.
+            if lore_blocos and lore_por_gv > 0.0 and not lore_esgotado:
+                prox_lore += lore_por_gv
+                while prox_lore >= 1.0:
+                    if lore_idx >= len(lore_blocos):
+                        if args.lore_repetir:
+                            lore_idx = 0
+                        else:
+                            lore_esgotado = True
+                            break
+
+                    lore_bloco, lore_n = lore_blocos[lore_idx]
+                    lore_idx += 1
+                    janela.append(lore_bloco)
+                    lore_blocos_n += 1
+                    lore_palavras += lore_n
+                    prox_lore -= 1.0
+
+            if len(janela) >= janela_max:
+                gravar_janela(f_out)
+
+            if gv_blocos_n % 100_000 == 0:
+                print(
+                    f"  [gigaverbo] {gv_blocos_n:,} blocos | "
+                    f"{gv_palavras:,} palavras | lore {lore_blocos_n:,} blocos",
+                    flush=True,
+                )
+
+        gravar_janela(f_out)
+
+    total_palavras = gv_palavras + lore_palavras
+    total_blocos = gv_blocos_n + lore_blocos_n
+
+    print("\n=== Treino final montado ===", flush=True)
+    print(f"Saida: {args.saida}")
+    print(f"Total de blocos: {total_blocos:,}")
     print(f"Total de palavras: {total_palavras:,}")
-    print(f"  - GigaVerbo: {gv_palavras:,} ({gv_palavras/total_palavras*100:.1f}%)")
-    print(f"  - Lore: {lore_palavras:,} ({lore_palavras/total_palavras*100:.1f}%)")
+    if total_palavras > 0:
+        print(f"  - GigaVerbo: {gv_palavras:,} "
+              f"({gv_palavras / total_palavras * 100:.1f}%)")
+        print(f"  - Lore: {lore_palavras:,} "
+              f"({lore_palavras / total_palavras * 100:.1f}%)")
+    if lore_esgotado and not args.lore_repetir:
+        print("  (Lore esgotado: cada bloco foi usado uma unica vez)")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
