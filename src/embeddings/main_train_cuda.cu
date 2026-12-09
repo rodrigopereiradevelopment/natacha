@@ -56,8 +56,8 @@
  *         linhas ~554 e ~601-607).
  *       - Porte: substituir por kernels cuBLAS/cuDNN de QKV projecao, scaled dot-product
  *         attention, softmax, e backward correspondente (dWq, dWk, dWv).
- *       - Status: forward implementado e verificado (H=1, paridade vs Eigen);
- *         backward fica para [P8].
+ *       - Status: forward e backward multi-head implementados e verificados
+ *         contra a referencia Eigen (P3/P7/P8/P9).
  *
  *  [P4] LayerNorm
  *       - LayerNorm::forward / backward (linhas ~483 e ~501).
@@ -375,7 +375,7 @@ struct CudaModelBuffers {
     bool   backward_ready = false;  // [P8] forward valido para backward
 
     int vocab=0, dim=0, layers=0, max_seq=0, ff_dim=0;
-    int n_heads=1, head_dim=0;  // [P3] H=1 por padrao (referencia single-head)
+    int n_heads=1, head_dim=0;  // [P3] sobreposto por Model::heads em allocate()
 
     CudaModelBuffers() = default;
 
@@ -1046,27 +1046,53 @@ struct LayerNorm {
 // ============================================================================
 
 struct Block {
-    int dim, ff_dim;
+    int dim, ff_dim, heads, head_dim;
     Linear q_proj, k_proj, v_proj, out_proj;
     Linear fc1, fc2;
     LayerNorm ln1, ln2;
 
-    // caches para backward
-    MatrixXd cached_X, cached_ln1_out, cached_attn_out, cached_residual1;
+    // caches para backward. A atencao e multi-head: cada cabeca tem seu
+    // proprio Cache (Q/K/V/S/A) sobre a fatia de colunas correspondente de
+    // Wq/Wk/Wv. Para heads=1 isto reduz exatamente ao attention_eigen.
+    MatrixXd cached_X, cached_ln1_out, cached_ctx, cached_residual1;
     MatrixXd cached_ln2_out, cached_hidden, cached_ff_out;
-    Cache attn_cache;
+    std::vector<Cache> attn_caches;
 
-    Block(int d, int ff) : dim(d), ff_dim(ff),
+    Block(int d, int ff, int h = 1) : dim(d), ff_dim(ff),
+        heads(h), head_dim(h > 0 ? d / h : 0),
         q_proj(d, d), k_proj(d, d), v_proj(d, d), out_proj(d, d),
-        fc1(d, ff), fc2(ff, d), ln1(d), ln2(d) {}
+        fc1(d, ff), fc2(ff, d), ln1(d), ln2(d) {
+        if (heads <= 0 || dim % heads != 0) {
+            std::cerr << "ERRO: dim=" << dim << " nao e divisivel por heads="
+                      << heads << std::endl;
+            std::exit(EXIT_FAILURE);
+        }
+    }
 
     MatrixXd forward(const MatrixXd& X) {
+        const int n = (int)X.rows();
         cached_X = X;
         MatrixXd ln1o = ln1.forward(X);
         cached_ln1_out = ln1o;
-        MatrixXd attn = attention_eigen::forward(ln1o, q_proj.W, k_proj.W, v_proj.W, attn_cache);
-        cached_attn_out = attn;
-        attn = out_proj.forward(attn);
+
+        // Multi-head: Q_h/K_h/V_h usam as colunas [h*dh, (h+1)*dh) de W.
+        // O contexto das cabecas e concatenado na ordem das colunas, igual
+        // ao layout salvo pelo forward CUDA.
+        attn_caches.clear();
+        attn_caches.resize(heads);
+        MatrixXd ctx = MatrixXd::Zero(n, dim);
+        for (int h = 0; h < heads; ++h) {
+            const int c0 = h * head_dim;
+            const MatrixXd Wq_h = q_proj.W.block(0, c0, dim, head_dim);
+            const MatrixXd Wk_h = k_proj.W.block(0, c0, dim, head_dim);
+            const MatrixXd Wv_h = v_proj.W.block(0, c0, dim, head_dim);
+            MatrixXd ctx_h = attention_eigen::forward(
+                ln1o, Wq_h, Wk_h, Wv_h, attn_caches[h]);
+            ctx.block(0, c0, n, head_dim) = ctx_h;
+        }
+        cached_ctx = ctx;
+
+        MatrixXd attn = out_proj.forward(ctx);
         MatrixXd res1 = X + attn;
         cached_residual1 = res1;
         MatrixXd ln2o = ln2.forward(res1);
@@ -1108,27 +1134,40 @@ struct Block {
             for (int j = 0; j < dim; ++j)
                 d_res1(i, j) += d_res1b(i, j);
 
-        // --- attention backward ---
+        // --- attention backward multi-head ---
+        // R1 (bug da referencia replicado no GPU): d_attn = d_res1, sem
+        // passar por Wo^T. O gradiente de cada cabeca e a fatia de colunas.
         MatrixXd d_attn = d_res1;
-        MatrixXd dWq(dim, dim), dWk(dim, dim), dWv(dim, dim);
-        attention_eigen::backward(d_attn, attn_cache, dWq, dWk, dWv);
+        MatrixXd d_ln1o = MatrixXd::Zero(n, dim);
+        for (int h = 0; h < heads; ++h) {
+            const int c0 = h * head_dim;
+            const MatrixXd dO_h = d_attn.block(0, c0, n, head_dim);
 
-        // dL/dln1_out = dQ*Wq^T + dK*Wk^T + dV*Wv^T
-        MatrixXd dQ, dK, dV;
-        attention_eigen::single_head_attention_backward(
-            attn_cache.Q, attn_cache.K, attn_cache.V,
-            attn_cache.A, d_attn, dQ, dK, dV);
-        MatrixXd d_ln1o = dQ * q_proj.W.transpose()
-                        + dK * k_proj.W.transpose()
-                        + dV * v_proj.W.transpose();
+            MatrixXd dWq_h, dWk_h, dWv_h;
+            attention_eigen::backward(dO_h, attn_caches[h],
+                                      dWq_h, dWk_h, dWv_h);
 
-        // acumula gradientes dos pesos de atenção
-        q_proj.dW += dWq;
-        k_proj.dW += dWk;
-        v_proj.dW += dWv;
-        // out_proj: dW_out = d_attn^T * attn_out_forward
-        MatrixXd attn_out_fwd = attn_cache.A * attn_cache.V;
-        MatrixXd dWout = d_attn.transpose() * attn_out_fwd;
+            // dL/dln1_out = dQ*Wq^T + dK*Wk^T + dV*Wv^T (por cabeca)
+            MatrixXd dQ, dK, dV;
+            attention_eigen::single_head_attention_backward(
+                attn_caches[h].Q, attn_caches[h].K, attn_caches[h].V,
+                attn_caches[h].A, dO_h, dQ, dK, dV);
+
+            const MatrixXd Wq_h = q_proj.W.block(0, c0, dim, head_dim);
+            const MatrixXd Wk_h = k_proj.W.block(0, c0, dim, head_dim);
+            const MatrixXd Wv_h = v_proj.W.block(0, c0, dim, head_dim);
+            d_ln1o += dQ * Wq_h.transpose()
+                    + dK * Wk_h.transpose()
+                    + dV * Wv_h.transpose();
+
+            // Acumula os blocos de colunas dos pesos de atencao.
+            q_proj.dW.block(0, c0, dim, head_dim) += dWq_h;
+            k_proj.dW.block(0, c0, dim, head_dim) += dWk_h;
+            v_proj.dW.block(0, c0, dim, head_dim) += dWv_h;
+        }
+
+        // out_proj: dW_out = d_attn^T * ctx_forward
+        MatrixXd dWout = d_attn.transpose() * cached_ctx;
         out_proj.dW += dWout;
         out_proj.db += d_attn.colwise().sum().transpose();
 
@@ -1161,7 +1200,7 @@ struct Block {
 // ============================================================================
 
 struct ModelConfig {
-    int vocab = 0, dim = 0, layers = 0, max_seq = 0;
+    int vocab = 0, dim = 0, layers = 0, max_seq = 0, heads = 1;
 };
 
 bool load_config(const std::string& caminho, ModelConfig& cfg) {
@@ -1174,11 +1213,26 @@ bool load_config(const std::string& caminho, ModelConfig& cfg) {
         cfg.dim = j.at("dim").get<int>();
         cfg.layers = j.at("layers").get<int>();
         cfg.max_seq = j.at("max_seq").get<int>();
+        // Checkpoints antigos nao tinham `heads`: eram single-head.
+        auto it = j.find("heads");
+        cfg.heads = (it != j.end() && !it->is_null()) ? it->get<int>() : 1;
     } catch (const std::exception& e) {
         std::cerr << "ERRO: config invalido (" << caminho << "): " << e.what() << std::endl;
         return false;
     }
-    return cfg.vocab > 0 && cfg.dim > 0 && cfg.layers > 0 && cfg.max_seq > 0;
+    if (cfg.vocab <= 0 || cfg.dim <= 0 || cfg.layers <= 0 ||
+        cfg.max_seq <= 0 || cfg.heads <= 0) {
+        std::cerr << "ERRO: config invalido (" << caminho
+                  << "): valores devem ser positivos." << std::endl;
+        return false;
+    }
+    if (cfg.dim % cfg.heads != 0) {
+        std::cerr << "ERRO: config invalido (" << caminho << "): dim="
+                  << cfg.dim << " nao e divisivel por heads=" << cfg.heads
+                  << "." << std::endl;
+        return false;
+    }
+    return true;
 }
 
 // Estado de treino salvo junto do checkpoint (opcional). Checkpoints antigos
@@ -1243,23 +1297,30 @@ bool load_train_state(const std::string& caminho, TrainState& ts) {
 // ============================================================================
 
 struct Model {
-    int vocab, dim, layers, max_seq;
+    int vocab, dim, layers, max_seq, heads;
     MatrixXd emb, pos_emb;
     MatrixXd d_emb, d_pos;
     std::vector<Block> blocks;
     LayerNorm final_ln;
     Linear lm_head;
 
-    Model(int v, int d, int L, int ms)
-        : vocab(v), dim(d), layers(L), max_seq(ms),
+    Model(int v, int d, int L, int ms, int h = 1)
+        : vocab(v), dim(d), layers(L), max_seq(ms), heads(h),
           final_ln(d), lm_head(d, v) {
+        if (heads <= 0 || dim % heads != 0) {
+            std::cerr << "ERRO: Model: dim=" << dim
+                      << " nao e divisivel por heads=" << heads << std::endl;
+            std::exit(EXIT_FAILURE);
+        }
         std::mt19937 rng(42);
         std::normal_distribution<double> dist(0.0, 0.02);
         emb = MatrixXd::NullaryExpr(v, d, [&]() { return dist(rng); });
         pos_emb = MatrixXd::NullaryExpr(ms, d, [&]() { return dist(rng); });
         d_emb = MatrixXd::Zero(v, d);
         d_pos = MatrixXd::Zero(ms, d);
-        for (int i = 0; i < L; ++i) blocks.emplace_back(d, 1024);
+        // FeedForward = 4*dim (1024 no default 256d, preservando NATC v1).
+        const int ff = 4 * d;
+        for (int i = 0; i < L; ++i) blocks.emplace_back(d, ff, h);
     }
 
     std::vector<VectorXd> forward_sequence(const std::vector<int>& ids) {
@@ -1485,7 +1546,8 @@ struct Model {
             {"vocab_size", vocab},
             {"dim", dim},
             {"layers", layers},
-            {"max_seq", max_seq}
+            {"max_seq", max_seq},
+            {"heads", heads}
         };
         if (ts) {
             j["tokens_treinados"] = ts->tokens_treinados;
@@ -1660,11 +1722,13 @@ struct Model {
             return false;
         }
         if (cfg.vocab != vocab || cfg.dim != dim ||
-            cfg.layers != layers || cfg.max_seq != max_seq) {
+            cfg.layers != layers || cfg.max_seq != max_seq ||
+            cfg.heads != heads) {
             std::cerr << "ERRO: config (" << cfg.vocab << "/" << cfg.dim << "/"
-                      << cfg.layers << "/" << cfg.max_seq
-                      << ") nao bate com o modelo (" << vocab << "/" << dim
-                      << "/" << layers << "/" << max_seq << ")." << std::endl;
+                      << cfg.layers << "/" << cfg.max_seq << "/" << cfg.heads
+                      << "h) nao bate com o modelo (" << vocab << "/" << dim
+                      << "/" << layers << "/" << max_seq << "/" << heads
+                      << "h)." << std::endl;
             return false;
         }
 
@@ -1747,11 +1811,11 @@ struct Model {
             int32_t blk_dim = 0, blk_ff = 0;
             in.read(reinterpret_cast<char*>(&blk_dim), sizeof(blk_dim));
             in.read(reinterpret_cast<char*>(&blk_ff), sizeof(blk_ff));
-            if (!in || blk_dim != 256 || blk_ff != 1024 ||
-                blk_dim != dim || blk_ff != blk.ff_dim) {
+            if (!in || blk_dim != dim || blk_ff != blk.ff_dim) {
                 std::cerr << "ERRO: dimensoes do bloco " << l
-                          << " nao batem (esperado dim=256/ff=1024; recebido "
-                          << blk_dim << "/" << blk_ff << ")." << std::endl;
+                          << " nao batem (esperado dim=" << dim << "/ff="
+                          << blk.ff_dim << "; recebido " << blk_dim << "/"
+                          << blk_ff << ")." << std::endl;
                 return false;
             }
             if (!read_mat(blk.q_proj.W) || !read_mat(blk.q_proj.b) ||
@@ -1915,11 +1979,10 @@ void CudaModelBuffers::allocate(const Model& m) {
     max_seq = m.max_seq;
     ff_dim = (layers > 0) ? m.blocks[0].ff_dim : 1024;
 
-    // [P3] Referencia single-head: attention_eigen usa Wq/Wk/Wv dim x dim.
-    // n_heads pode ser ajustado antes de allocate() para MHA (P3b), mas o
-    // fechamento de paridade atual e H=1.
-    if (n_heads <= 0) n_heads = 1;
-    if (dim % n_heads != 0) {
+    // [P3] A arquitetura define o numero de cabecas; Wq/Wk/Wv continuam
+    // dim x dim no NATC v1 e cada cabeca usa uma fatia de colunas.
+    n_heads = m.heads;
+    if (n_heads <= 0 || dim % n_heads != 0) {
         std::cerr << "[P3] ERRO: dim=" << dim << " nao e divisivel por n_heads="
                   << n_heads << "." << std::endl;
         std::exit(EXIT_FAILURE);
@@ -3438,7 +3501,7 @@ __global__ void softmax_causal_rows_kernel(
 }
 
 // ============================================================================
-// [P3] Forward da atencao na GPU (H=1 fecha paridade com attention_eigen)
+// [P3] Forward da atencao na GPU (multi-head fecha paridade com attention_eigen)
 // ============================================================================
 // Layout row-major -> col-major (mesma regra usada nas verificacoes):
 //   Q_h = X * W_h            (sem transpor e sem bias, como attention_eigen)
@@ -3781,11 +3844,6 @@ void CudaModelBuffers::backward_device(int s, cublasHandle_t handle) {
                   << ") antes (saved_s=" << saved_s << ")." << std::endl;
         std::exit(EXIT_FAILURE);
     }
-    if (n_heads != 1) {
-        std::cerr << "[P8] ERRO: a paridade atual do backward exige H=1 "
-                  << "(n_heads=" << n_heads << ")." << std::endl;
-        std::exit(EXIT_FAILURE);
-    }
     if (d_dlogits == nullptr || d_dout == nullptr || d_dres1 == nullptr ||
         d_dln2_aux == nullptr || d_dqkv == nullptr || d_dhidden == nullptr ||
         d_dattn_S == nullptr) {
@@ -3805,7 +3863,6 @@ void CudaModelBuffers::backward_device(int s, cublasHandle_t handle) {
     const int blockSize = 256;
     const int grid_rows = (s + blockSize - 1) / blockSize;
     const int grid_dim = (d + blockSize - 1) / blockSize;
-    const int grid_hs = (n_heads * s + blockSize - 1) / blockSize;
     const int total_ff = s * (int)ff_dim;
     const int grid_ff_total = (total_ff + blockSize - 1) / blockSize;
     const double alpha = 1.0, beta0 = 0.0, beta1 = 1.0;
@@ -3883,74 +3940,94 @@ void CudaModelBuffers::backward_device(int s, cublasHandle_t handle) {
             res1, ln2_mean, ln2_inv, bb.d_g2, d_dln2_aux, d_dres1, s, d, 1);
         CUDA_CHECK(cudaGetLastError());
 
-        // ---------- atencao (d_attn = d_res1; R1) ----------
-        // dV = A^T * d_attn (d_dqkv = dV)
-        CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
-                                 dh, s, s, &alpha,
-                                 d_dres1, dh,
-                                 A, s,
-                                 &beta0, d_dqkv, dh));
-        // dWv += ln1^T * dV (atencao usa W como [in][out]; dWv [dim][dh])
-        CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
-                                 dh, d, s, &alpha,
-                                 d_dqkv, dh,
-                                 ln1, d,
-                                 &beta1, bb.d_dWv, dh));
-        // d_ln1o = dV * Wv^T
-        CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_T, CUBLAS_OP_N,
-                                 d, s, dh, &alpha,
-                                 bb.d_Wv, d,
-                                 d_dqkv, dh,
-                                 &beta0, d_dln2_aux, d));
+        // ---------- atencao multi-head (d_attn = d_res1; R1) ----------
+        // Q/K/V salvos como [H][s][dh] e A como [H][s][s]. O gradiente que
+        // entra na cabeca h e a fatia de colunas [h*dh, (h+1)*dh) de d_attn
+        // (row-major [s][d], lda=d). Cada bloco de peso [d][dh] usa ldc=d.
+        const int grid_s_rows = (s + blockSize - 1) / blockSize;
+        for (int h = 0; h < H; ++h) {
+            const int c0 = h * dh;
+            const double* Qh = Q + (size_t)h * s * dh;
+            const double* Kh = K + (size_t)h * s * dh;
+            const double* Vh = Vv + (size_t)h * s * dh;
+            const double* Ah = A + (size_t)h * s * s;
+            const double* dAttn_h = d_dres1 + c0;
+            const double* Wq_h = bb.d_Wq + c0;
+            const double* Wk_h = bb.d_Wk + c0;
+            const double* Wv_h = bb.d_Wv + c0;
+            double* dWq_h = bb.d_dWq + c0;
+            double* dWk_h = bb.d_dWk + c0;
+            double* dWv_h = bb.d_dWv + c0;
+            const double beta_ln1 = (h == 0) ? 0.0 : 1.0;
 
-        // dA = d_attn * V^T (d_dattn_S, row-major [s][s] para H=1)
-        CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_T, CUBLAS_OP_N,
-                                 s, s, dh, &alpha,
-                                 Vv, dh,
-                                 d_dres1, dh,
-                                 &beta0, d_dattn_S, s));
-        // dS = A * (dA - rowsum(dA*A)) / sqrt(dh), in-place.
-        softmax_causal_backward_kernel<<<grid_hs, blockSize>>>(
-            A, d_dattn_S, s, H, 1.0 / sqrt_dh);
-        CUDA_CHECK(cudaGetLastError());
+            // dV_h = A_h^T * d_attn_h (d_dqkv = dV_h, row-major [s][dh])
+            CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
+                                     dh, s, s, &alpha,
+                                     dAttn_h, d,
+                                     Ah, s,
+                                     &beta0, d_dqkv, dh));
+            // dWv_h += ln1^T * dV_h (bloco [d][dh] com ldc=d)
+            CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
+                                     dh, d, s, &alpha,
+                                     d_dqkv, dh,
+                                     ln1, d,
+                                     &beta1, dWv_h, d));
+            // d_ln1o += dV_h * Wv_h^T
+            CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_T, CUBLAS_OP_N,
+                                     d, s, dh, &alpha,
+                                     Wv_h, d,
+                                     d_dqkv, dh,
+                                     &beta_ln1, d_dln2_aux, d));
 
-        // dQ = dS * K (reutiliza d_dqkv)
-        CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_N, CUBLAS_OP_N,
-                                 dh, s, s, &alpha,
-                                 K, dh,
-                                 d_dattn_S, s,
-                                 &beta0, d_dqkv, dh));
-        // dWq += ln1^T * dQ
-        CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
-                                 dh, d, s, &alpha,
-                                 d_dqkv, dh,
-                                 ln1, d,
-                                 &beta1, bb.d_dWq, dh));
-        // d_ln1o += dQ * Wq^T
-        CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_T, CUBLAS_OP_N,
-                                 d, s, dh, &alpha,
-                                 bb.d_Wq, d,
-                                 d_dqkv, dh,
-                                 &beta1, d_dln2_aux, d));
+            // dA_h = d_attn_h * V_h^T (row-major [s][s] em d_dattn_S)
+            CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_T, CUBLAS_OP_N,
+                                     s, s, dh, &alpha,
+                                     Vh, dh,
+                                     dAttn_h, d,
+                                     &beta0, d_dattn_S, s));
+            // dS_h = A_h * (dA_h - rowsum(dA_h*A_h)) / sqrt(dh)
+            softmax_causal_backward_kernel<<<grid_s_rows, blockSize>>>(
+                Ah, d_dattn_S, s, 1, 1.0 / sqrt_dh);
+            CUDA_CHECK(cudaGetLastError());
 
-        // dK = dS^T * Q (reutiliza d_dqkv)
-        CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
-                                 dh, s, s, &alpha,
-                                 Q, dh,
-                                 d_dattn_S, s,
-                                 &beta0, d_dqkv, dh));
-        // dWk += ln1^T * dK
-        CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
-                                 dh, d, s, &alpha,
-                                 d_dqkv, dh,
-                                 ln1, d,
-                                 &beta1, bb.d_dWk, dh));
-        // d_ln1o += dK * Wk^T
-        CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_T, CUBLAS_OP_N,
-                                 d, s, dh, &alpha,
-                                 bb.d_Wk, d,
-                                 d_dqkv, dh,
-                                 &beta1, d_dln2_aux, d));
+            // dQ_h = dS_h * K_h (reutiliza d_dqkv)
+            CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_N, CUBLAS_OP_N,
+                                     dh, s, s, &alpha,
+                                     Kh, dh,
+                                     d_dattn_S, s,
+                                     &beta0, d_dqkv, dh));
+            // dWq_h += ln1^T * dQ_h
+            CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
+                                     dh, d, s, &alpha,
+                                     d_dqkv, dh,
+                                     ln1, d,
+                                     &beta1, dWq_h, d));
+            // d_ln1o += dQ_h * Wq_h^T
+            CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_T, CUBLAS_OP_N,
+                                     d, s, dh, &alpha,
+                                     Wq_h, d,
+                                     d_dqkv, dh,
+                                     &beta1, d_dln2_aux, d));
+
+            // dK_h = dS_h^T * Q_h (reutiliza d_dqkv)
+            CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
+                                     dh, s, s, &alpha,
+                                     Qh, dh,
+                                     d_dattn_S, s,
+                                     &beta0, d_dqkv, dh));
+            // dWk_h += ln1^T * dK_h
+            CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
+                                     dh, d, s, &alpha,
+                                     d_dqkv, dh,
+                                     ln1, d,
+                                     &beta1, dWk_h, d));
+            // d_ln1o += dK_h * Wk_h^T
+            CUBLAS_CHECK(cublasDgemm(handle, CUBLAS_OP_T, CUBLAS_OP_N,
+                                     d, s, dh, &alpha,
+                                     Wk_h, d,
+                                     d_dqkv, dh,
+                                     &beta1, d_dln2_aux, d));
+        }
 
         // ---------- out_proj (sem dX; R1) ----------
         // dWo += d_attn^T * ctx ; dbo += colsum(d_attn)
@@ -4039,15 +4116,27 @@ static bool cuda_verify_p3_case(const Model& model, CudaModelBuffers& buffers,
     buffers.attention_forward_device(layer, s, handle);
     CUDA_CHECK(cudaDeviceSynchronize());
 
-    // ---------- Referencia Eigen ----------
-    attention_eigen::Cache cache;
-    Eigen::MatrixXd ctx_cpu = attention_eigen::forward(
-        ln1_cpu, blk.q_proj.W, blk.k_proj.W, blk.v_proj.W, cache);
+    // ---------- Referencia Eigen (multi-head) ----------
+    // Cada cabeca usa as colunas [h*dh, (h+1)*dh) de Wq/Wk/Wv; o contexto e
+    // concatenado na mesma ordem do layout GPU ([H][s][dh] e [H][s][s]).
+    const int H = buffers.n_heads;
+    const int dh = buffers.head_dim;
+    std::vector<attention_eigen::Cache> caches(H);
+    Eigen::MatrixXd ctx_cpu = Eigen::MatrixXd::Zero(s, d);
+    for (int h = 0; h < H; ++h) {
+        const int c0 = h * dh;
+        const Eigen::MatrixXd Wq_h = blk.q_proj.W.block(0, c0, d, dh);
+        const Eigen::MatrixXd Wk_h = blk.k_proj.W.block(0, c0, d, dh);
+        const Eigen::MatrixXd Wv_h = blk.v_proj.W.block(0, c0, d, dh);
+        ctx_cpu.block(0, c0, s, dh) = attention_eigen::forward(
+            ln1_cpu, Wq_h, Wk_h, Wv_h, caches[h]);
+    }
     Eigen::MatrixXd attn_cpu = blk.out_proj.forward(ctx_cpu);
 
     // ---------- Download GPU ----------
-    std::vector<double> Q_h((size_t)s * d), K_h((size_t)s * d), V_h((size_t)s * d);
-    std::vector<double> S_h((size_t)s * s), A_h((size_t)s * s);
+    std::vector<double> Q_h((size_t)H * s * dh), K_h((size_t)H * s * dh),
+                        V_h((size_t)H * s * dh);
+    std::vector<double> S_h((size_t)H * s * s), A_h((size_t)H * s * s);
     std::vector<double> ctx_h((size_t)s * d), out_h((size_t)s * d);
     buffers.download_Q(Q_h.data(), s);
     buffers.download_K(K_h.data(), s);
@@ -4056,6 +4145,25 @@ static bool cuda_verify_p3_case(const Model& model, CudaModelBuffers& buffers,
     buffers.download_attn_A(A_h.data(), s);
     buffers.download_attn_ctx(ctx_h.data(), s);
     buffers.download_attn_out(out_h.data(), s);
+
+    // Referencias CPU no layout head-major dos buffers da GPU.
+    std::vector<double> Q_cpu(Q_h.size()), K_cpu(K_h.size()), V_cpu(V_h.size());
+    std::vector<double> S_cpu(S_h.size()), A_cpu(A_h.size());
+    for (int h = 0; h < H; ++h) {
+        for (int i = 0; i < s; ++i) {
+            for (int j = 0; j < dh; ++j) {
+                const size_t o = ((size_t)h * s + i) * dh + j;
+                Q_cpu[o] = caches[h].Q(i, j);
+                K_cpu[o] = caches[h].K(i, j);
+                V_cpu[o] = caches[h].V(i, j);
+            }
+            for (int j = 0; j < s; ++j) {
+                const size_t o = ((size_t)h * s + i) * s + j;
+                S_cpu[o] = caches[h].S(i, j);
+                A_cpu[o] = caches[h].A(i, j);
+            }
+        }
+    }
 
     auto toRowMajor = [](const std::vector<double>& v, int rows, int cols) {
         Eigen::MatrixXd M(rows, cols);
@@ -4067,35 +4175,47 @@ static bool cuda_verify_p3_case(const Model& model, CudaModelBuffers& buffers,
         return M;
     };
 
-    const Eigen::MatrixXd Q_gpu = toRowMajor(Q_h, s, d);
-    const Eigen::MatrixXd K_gpu = toRowMajor(K_h, s, d);
-    const Eigen::MatrixXd V_gpu = toRowMajor(V_h, s, d);
-    const Eigen::MatrixXd S_gpu = toRowMajor(S_h, s, s);
-    const Eigen::MatrixXd A_gpu = toRowMajor(A_h, s, s);
     const Eigen::MatrixXd ctx_gpu = toRowMajor(ctx_h, s, d);
     const Eigen::MatrixXd out_gpu = toRowMajor(out_h, s, d);
 
     auto maxDiff = [](const Eigen::MatrixXd& a, const Eigen::MatrixXd& b) {
         return (a - b).cwiseAbs().maxCoeff();
     };
+    auto maxDiffVec = [](const std::vector<double>& a,
+                         const std::vector<double>& b) {
+        if (a.size() != b.size()) return std::numeric_limits<double>::max();
+        double m = 0.0;
+        for (size_t i = 0; i < a.size(); ++i) {
+            m = std::max(m, std::abs(a[i] - b[i]));
+        }
+        return m;
+    };
 
-    const double md_Q = maxDiff(cache.Q, Q_gpu);
-    const double md_K = maxDiff(cache.K, K_gpu);
-    const double md_V = maxDiff(cache.V, V_gpu);
-    const double md_S = maxDiff(cache.S, S_gpu);
-    const double md_A = maxDiff(cache.A, A_gpu);
+    const double md_Q = maxDiffVec(Q_cpu, Q_h);
+    const double md_K = maxDiffVec(K_cpu, K_h);
+    const double md_V = maxDiffVec(V_cpu, V_h);
+    const double md_S = maxDiffVec(S_cpu, S_h);
+    const double md_A = maxDiffVec(A_cpu, A_h);
     const double md_ctx = maxDiff(ctx_cpu, ctx_gpu);
     const double md_out = maxDiff(attn_cpu, out_gpu);
 
-    // Mascara exata, soma das linhas de A e sanidade numerica.
+    // Mascara exata, soma das linhas de A e sanidade numerica (por cabeca).
     double max_mask_A = 0.0, max_mask_S = 0.0, max_row_sum = 0.0;
-    for (int i = 0; i < s; ++i) {
-        max_row_sum = std::max(max_row_sum,
-                               std::abs(A_gpu.row(i).sum() - 1.0));
-        for (int j = i + 1; j < s; ++j) {
-            max_mask_A = std::max(max_mask_A, std::abs(A_gpu(i, j)));
-            max_mask_S = std::max(max_mask_S,
-                                  std::abs(S_gpu(i, j) + 1e9));
+    for (int h = 0; h < H; ++h) {
+        for (int i = 0; i < s; ++i) {
+            double row_sum = 0.0;
+            for (int j = 0; j < s; ++j) {
+                row_sum += A_h[((size_t)h * s + i) * s + j];
+            }
+            max_row_sum = std::max(max_row_sum, std::abs(row_sum - 1.0));
+            for (int j = i + 1; j < s; ++j) {
+                max_mask_A = std::max(
+                    max_mask_A,
+                    std::abs(A_h[((size_t)h * s + i) * s + j]));
+                max_mask_S = std::max(
+                    max_mask_S,
+                    std::abs(S_h[((size_t)h * s + i) * s + j] + 1e9));
+            }
         }
     }
 
@@ -4109,7 +4229,8 @@ static bool cuda_verify_p3_case(const Model& model, CudaModelBuffers& buffers,
                         allFinite(S_h) && allFinite(A_h) && allFinite(ctx_h) &&
                         allFinite(out_h);
 
-    std::cout << "[P3] (s=" << s << ", layer=" << layer << ")\n"
+    std::cout << "[P3] (s=" << s << ", layer=" << layer
+              << ", heads=" << buffers.n_heads << ")\n"
               << "  Q proj:          max_diff=" << md_Q   << " (tol 1e-10)\n"
               << "  K proj:          max_diff=" << md_K   << " (tol 1e-10)\n"
               << "  V proj:          max_diff=" << md_V   << " (tol 1e-10)\n"
@@ -4149,12 +4270,6 @@ static bool cuda_verify_p3(const Model& model, CudaModelBuffers& buffers,
         std::cerr << "[P3] ERRO: lista de ids vazia." << std::endl;
         return false;
     }
-    if (buffers.n_heads != 1) {
-        std::cerr << "[P3] ERRO: a paridade atual exige H=1 (n_heads="
-                  << buffers.n_heads << ")." << std::endl;
-        return false;
-    }
-
     const int layer = 0;
     bool ok = true;
 
@@ -4339,12 +4454,6 @@ static bool cuda_verify_p7(Model& model, CudaModelBuffers& buffers,
         std::cerr << "[P7] ERRO: lista de ids vazia." << std::endl;
         return false;
     }
-    if (buffers.n_heads != 1) {
-        std::cerr << "[P7] ERRO: a paridade atual exige H=1 (n_heads="
-                  << buffers.n_heads << ")." << std::endl;
-        return false;
-    }
-
     bool ok = true;
     Eigen::MatrixXd first_logits, again_logits;
 
@@ -4537,12 +4646,6 @@ static bool cuda_verify_p8(Model& model, CudaModelBuffers& buffers,
         std::cerr << "[P8] ERRO: lista de ids vazia." << std::endl;
         return false;
     }
-    if (buffers.n_heads != 1) {
-        std::cerr << "[P8] ERRO: a paridade atual exige H=1 (n_heads="
-                  << buffers.n_heads << ")." << std::endl;
-        return false;
-    }
-
     std::cout << "[P8] Nota de paridade: R1 (sem dX no out_proj), R2 (GELU "
               << "grad pos-GELU), R3 (dbq/dbk/dbv) e R4 (lm_head.dW/db) sao "
               << "replicados da referencia.\n";
@@ -4786,12 +4889,6 @@ static bool cuda_verify_p9(Model& model, CudaModelBuffers& buffers,
         std::cerr << "[P9] ERRO: lista de ids vazia." << std::endl;
         return false;
     }
-    if (buffers.n_heads != 1) {
-        std::cerr << "[P9] ERRO: a paridade atual exige H=1 (n_heads="
-                  << buffers.n_heads << ")." << std::endl;
-        return false;
-    }
-
     const float lr = 0.01f;
     bool ok = true;
     auto make_long = [&](int n) {
@@ -5066,6 +5163,9 @@ int main(int argc, char** argv) {
     std::string holdout = "dados/embeddings/holdout/fase6/holdout.txt";
     std::string pesos_path = "dados/embeddings/output_pesos.json";
     int epochs = 1, batch = 8, max_seq = 128;
+    int dim = 256, layers = 4, heads = 4;  // arquitetura default 4L/256d/4h
+    bool dim_explicit = false, layers_explicit = false;
+    bool heads_explicit = false, max_seq_explicit = false;
     long max_tokens = 1000000;
     long save_every = 0;
     float lr = 1e-3f;
@@ -5117,7 +5217,22 @@ int main(int argc, char** argv) {
         else if (a == "--epochs" && i + 1 < argc) epochs = std::stoi(argv[++i]);
         else if (a == "--batch" && i + 1 < argc) batch = std::stoi(argv[++i]);
         else if (a == "--lr" && i + 1 < argc) lr = std::stof(argv[++i]);
-        else if (a == "--max-seq" && i + 1 < argc) max_seq = std::stoi(argv[++i]);
+        else if (a == "--max-seq" && i + 1 < argc) {
+            max_seq = std::stoi(argv[++i]);
+            max_seq_explicit = true;
+        }
+        else if (a == "--layers" && i + 1 < argc) {
+            layers = std::stoi(argv[++i]);
+            layers_explicit = true;
+        }
+        else if (a == "--dim" && i + 1 < argc) {
+            dim = std::stoi(argv[++i]);
+            dim_explicit = true;
+        }
+        else if (a == "--heads" && i + 1 < argc) {
+            heads = std::stoi(argv[++i]);
+            heads_explicit = true;
+        }
         else if (a == "--max-tokens" && i + 1 < argc) max_tokens = std::stol(argv[++i]);
         else if (a == "--skip-tokens" && i + 1 < argc) {
             skip_tokens = std::stol(argv[++i]);
@@ -5148,6 +5263,24 @@ int main(int argc, char** argv) {
                   << std::endl;
         return 2;
     }
+
+    auto validar_arquitetura = [&]() -> bool {
+        if (dim <= 0 || layers <= 0 || heads <= 0 || max_seq <= 0) {
+            std::cerr << "ERRO: arquitetura invalida: --dim=" << dim
+                      << " --layers=" << layers << " --heads=" << heads
+                      << " --max-seq=" << max_seq
+                      << " (todos devem ser positivos)." << std::endl;
+            return false;
+        }
+        if (dim % heads != 0) {
+            std::cerr << "ERRO: --dim=" << dim
+                      << " nao e divisivel por --heads=" << heads << "."
+                      << std::endl;
+            return false;
+        }
+        return true;
+    };
+    if (!validar_arquitetura()) return 2;
 
     if (save_every > 0 && !eval_only && save_pesos_path.empty()) {
         std::cerr << "ERRO: --save-every exige --save-pesos (destino dos "
@@ -5204,14 +5337,15 @@ int main(int argc, char** argv) {
             return 1;
         }
         std::cout << "Config: vocab=" << cfg.vocab << " dim=" << cfg.dim
-                  << " layers=" << cfg.layers << " max_seq=" << cfg.max_seq << "\n";
+                  << " layers=" << cfg.layers << " heads=" << cfg.heads
+                  << " max_seq=" << cfg.max_seq << "\n";
         if (cfg.vocab != tk.vocab_size) {
             std::cerr << "AVISO: vocab do config (" << cfg.vocab
                       << ") difere do vocab carregado (" << tk.vocab_size
                       << "). Tokens fora do alcance caem no id 0.\n";
         }
 
-        Model model(cfg.vocab, cfg.dim, cfg.layers, cfg.max_seq);
+        Model model(cfg.vocab, cfg.dim, cfg.layers, cfg.max_seq, cfg.heads);
         if (!model.load_pesos(pesos_path)) {
             std::cerr << "ERRO: falha ao carregar os pesos.\n";
             return 1;
@@ -5258,15 +5392,39 @@ int main(int argc, char** argv) {
                       << init_pesos_path << ".json" << std::endl;
             return 1;
         }
-        if (init_cfg.vocab != tk.vocab_size || init_cfg.dim != 256 ||
-            init_cfg.layers != 4 || init_cfg.max_seq != max_seq || max_seq != 128) {
-            std::cerr << "ERRO: --init-pesos: config incompativel. Esperado vocab="
-                      << tk.vocab_size << "/dim=256/layers=4/max_seq=128; recebido vocab="
-                      << init_cfg.vocab << "/dim=" << init_cfg.dim << "/layers="
-                      << init_cfg.layers << "/max_seq=" << init_cfg.max_seq
-                      << "; max_seq da CLI=" << max_seq << "." << std::endl;
+        if (init_cfg.vocab != tk.vocab_size) {
+            std::cerr << "ERRO: --init-pesos: vocab do checkpoint ("
+                      << init_cfg.vocab << ") difere do vocab carregado ("
+                      << tk.vocab_size << ")." << std::endl;
             return 1;
         }
+
+        // Flags de arquitetura omitidas adotam o checkpoint; flags explicitas
+        // precisam bater exatamente com o config salvo.
+        auto adotar = [&](int& valor, bool explicito, int do_cfg,
+                          const char* nome) -> bool {
+            if (explicito) {
+                if (valor != do_cfg) {
+                    std::cerr << "ERRO: --init-pesos: " << nome << " da CLI ("
+                              << valor << ") difere do checkpoint ("
+                              << do_cfg << ")." << std::endl;
+                    return false;
+                }
+            } else {
+                valor = do_cfg;
+            }
+            return true;
+        };
+        if (!adotar(dim, dim_explicit, init_cfg.dim, "--dim") ||
+            !adotar(layers, layers_explicit, init_cfg.layers, "--layers") ||
+            !adotar(heads, heads_explicit, init_cfg.heads, "--heads") ||
+            !adotar(max_seq, max_seq_explicit, init_cfg.max_seq, "--max-seq")) {
+            return 1;
+        }
+        if (!validar_arquitetura()) return 1;
+        std::cout << "[resume] arquitetura do checkpoint: " << layers << "L/"
+                  << dim << "d/" << heads << "h, max_seq=" << max_seq
+                  << std::endl;
     }
 
     // Retomada: le tokens_treinados/step/epoch/lr/dataset_offset do .json.
@@ -5300,13 +5458,20 @@ int main(int argc, char** argv) {
               << " | skip_tokens=" << skip_tokens
               << " | max_load_tokens=" << max_load_tokens << "\n";
 
-    Model model(tk.vocab_size, 256, 4, 128);
+    Model model(tk.vocab_size, dim, layers, max_seq, heads);
     if (!init_pesos_path.empty() && !model.load_pesos(init_pesos_path)) {
         std::cerr << "ERRO: falha ao carregar os pesos iniciais de "
                   << init_pesos_path << std::endl;
         return 1;
     }
-    std::cout << "Modelo: 4L/256d/4h, atenção EIGEN (2D validada)\n";
+    std::cout << "Modelo: " << layers << "L/" << dim << "d/" << heads
+              << "h, max_seq=" << max_seq
+#ifdef __CUDACC__
+              << ", treino 100% GPU (CUDA/cuBLAS)"
+#else
+              << ", treino CPU (Eigen; binario compilado sem CUDA)"
+#endif
+              << std::endl;
 
 #ifdef __CUDACC__
     // Inicializa contexto CUDA/cuBLAS e buffers de pesos/gradientes na VRAM.
@@ -5331,7 +5496,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // [P3] Verificacao isolada da atencao (H=1): s=1, s=5, s=max_seq e reuso.
+    // [P3] Verificacao isolada da atencao (multi-head): s=1, s=5, s=max_seq e reuso.
     if (!cuda_verify_p3(model, buffers, cuda_ctx.handle, test_ids)) {
         std::cerr << "[P3] Paridade da atencao falhou; abortando antes do treino."
                   << std::endl;
@@ -5475,6 +5640,9 @@ int main(int argc, char** argv) {
                   << " tok=" << gtok << " " << secs << "s" << std::endl;
         if ((gtok - tokens_inicio) >= max_tokens) break;
 
+        // Sincroniza os pesos da GPU antes da amostra do epoch; sem isso o
+        // generate() usaria o espelho host desatualizado (pesos iniciais).
+        buffers.download_weights(model);
         std::vector<int> prompt = {tk.bos_id};
         auto gen = model.generate(prompt, 30);
         std::cout << "  Sample: " << tk.decode(gen) << "\n";
@@ -5557,6 +5725,12 @@ int main(int argc, char** argv) {
         std::cout << "  Sample: " << tk.decode(gen) << "\n";
     }
 #endif  // __CUDACC__
+
+#ifdef __CUDACC__
+    // O treino atualiza os pesos na GPU; sincroniza o espelho host antes da
+    // geracao final para nao amostrar os pesos iniciais.
+    buffers.download_weights(model);
+#endif
 
     std::cout << "\n=== Geração ===\n";
     for (const auto& p : {"Oi Natacha", "Como vai", "O que você acha"}) {
