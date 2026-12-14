@@ -215,3 +215,8 @@ dados/corpus_madras1_real/texto/*
 dados/corpus_mix/*.txt
 dados/embeddings/bpe_16k/amostra_tokenizer_16k.txt
 dados/embeddings/bpe_16k/*.log
+
+# Shards pretokenizados (uint16) e checkpoints NATC — pesados, ficam fora
+# (o manifesto e pequeno e guarda hashes/proveniencia, entao entra no Git)
+dados/pretok_*/*
+!dados/pretok_*/shards_manifest.json

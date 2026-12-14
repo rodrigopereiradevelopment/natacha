@@ -49,6 +49,34 @@ g++ -std=c++17 -O3 -I./src/embeddings -I./src/attention_eigen \
     --save-pesos dados/embeddings/output_pesos.json
 ```
 
+Pré-treino 16k com shards (trainer v2, CUDA):
+```bash
+# 1. pretokenizar o mix em shards uint16 + manifesto (uma vez)
+python3 scripts/treino/pretokenizar.py \
+    --entrada dados/corpus_mix/mix_treino.txt --saida-dir dados/pretok_16k \
+    --vocab dados/embeddings/bpe_16k/vocab_16k.json \
+    --model dados/embeddings/bpe_16k/bpe_16k.model \
+    --max-seq 512 --tokens-por-shard 67108864
+
+# 2. smoke host (sem CUDA) com config pequena ou exata
+g++ -std=c++17 -O2 -x c++ -I./src/embeddings -I./src/attention_eigen \
+    -I./src/treino -I/usr/include/eigen3 src/treino/main_train_cuda_v2.cu \
+    src/attention_eigen/attention_eigen.cpp -o /tmp/trainer_v2 -lpthread
+/tmp/trainer_v2 --pretok dados/pretok_16k \
+    --vocab dados/embeddings/bpe_16k/vocab_16k.json \
+    --dim 512 --layers 8 --ff 2048 --max-seq 512 --heads 1 \
+    --batch 8 --lr 3e-4 --max-tokens 2000000 \
+    --save-dir ckpts --save-every 10000000 --keep 3
+
+# 3. retomar de onde parou
+/tmp/trainer_v2 --pretok dados/pretok_16k ... --save-dir ckpts --retomar
+
+# 4. marcos no Hugging Face (25M/50M) e piloto no Kaggle
+python3 scripts/treino/subir_marcos_hf.py --save-dir ckpts \
+    --repo-id usuario/natacha-16k --marcos 25000000,50000000 --loop 600
+bash scripts/treino/kaggle_piloto_250m.sh   # gate P2-P9 antes do piloto
+```
+
 ## Estado atual (Dezembro/2026)
 - Fase 5 concluída (Self-Attention/MHA/LayerNorm/FeedForward com backward validado).
 - Fase 6 fechada como pipeline: modelo completo, treino, `--init-pesos`,
@@ -65,6 +93,16 @@ g++ -std=c++17 -O3 -I./src/embeddings -I./src/attention_eigen \
   comandos `ajuda/sair/limpar/temperatura/debug`, limite de 2048 chars por linha
   e histórico de 4096 tokens.
 - Geração ainda incoerente; não tratar como qualidade de diálogo.
+- Corpus mix pronto em shards uint16 (`dados/pretok_16k`, 23 shards,
+  `1.507.557.666` tokens, `4.139.239` linhas, 2,9 GB); manifesto com
+  `vocab_sha256` e offsets por linha. O trainer valida o sha256 do vocab.
+- O trainer v2 aceita `--pretok/--shards-dir` (loader por shard com shuffle e
+  retomada), `--save-dir/--save-every/--keep` (rotação dos 3 últimos de 335 MB),
+  `--retomar/--state/--seed` e `--gates-only`. A retomada é bit-a-bit idêntica
+  ao treino ininterrupto (lote sempre completo).
+- Marcos de 25M/50M vão para o Hugging Face via
+  `scripts/treino/subir_marcos_hf.py`; o piloto de 250M no Kaggle roda por
+  `scripts/treino/kaggle_piloto_250m.sh`, que roda P2–P9 antes de treinar.
 - Treino é sequencial (1 thread) e atinge **83,0 °C** no `Package id 0`
   (`high = 85,0 °C`). Multi-threading em CPU foi adiado nesta etapa.
 - Checkpoints `.bin` ficam fora do Git em `/home/rodrigo/natacha_artefatos/`

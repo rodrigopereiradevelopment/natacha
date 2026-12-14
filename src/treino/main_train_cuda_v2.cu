@@ -15,7 +15,7 @@
  * paridade P3/P7/P8/P9 sao single-head. MHA fica para uma etapa propria.
  *
  * Configuracao alvo (pre-treino 1,5B tokens):
- *   vocab=16000 dim=512 layers=8 ff=2048 max_seq=512 heads=1 == ~37,8M
+ *   vocab=16000 dim=512 layers=8 ff=2048 max_seq=512 heads=1 == ~41,9M
  *   parametros.
  *
  * Compilacao (Kaggle, P100/T4):
@@ -31,13 +31,21 @@
  *       -x none src/attention_eigen/attention_eigen.cpp \
  *       -o main_train_cuda_v2_host -lpthread
  *
- * Uso (treino):
- *   ./main_train_cuda_v2 --treino dados/corpus_mix/mix_treino.txt \
+ * Uso (treino com shards pretokenizados, rotacao e retomada):
+ *   ./main_train_cuda_v2 --pretok dados/pretok_16k \
  *       --vocab dados/embeddings/bpe_16k/vocab_16k.json \
  *       --dim 512 --layers 8 --ff 2048 --max-seq 512 --heads 1 \
- *       --epochs 1 --batch 32 --lr 3e-4 --max-tokens 1500000000 \
- *       --save-pesos /caminho/checkpoint.bin --save-every 250000000
+ *       --epochs 1 --batch 8 --lr 3e-4 --max-tokens 250000000 --seed 42 \
+ *       --save-dir ckpts --save-every 10000000 --keep 3
  *
+ *   # apos uma queda, retoma do estado gravado em ckpts/estado.json:
+ *   ./main_train_cuda_v2 ... --save-dir ckpts --retomar
+ *
+ *   # valida os gates P2-P9 (GPU vs Eigen) e sai sem treinar:
+ *   ./main_train_cuda_v2 ... --gates-only
+ *
+ * O manifesto dos shards traz o sha256 do vocab; se o vocab mudar, o treino
+ * aborta em vez de usar ids inconsistentes.
  * Checkpoint periodico atomico: grava .bin + .json e renomeia.
  *
  * Uso (avaliacao no holdout, sem treinar):
@@ -164,6 +172,8 @@
 #include <cmath>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -171,6 +181,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <random>
 #include <sstream>
 #include <string>
@@ -183,6 +194,7 @@
 #include <Eigen/Dense>
 #include "attention_eigen.hpp"
 #include "../embeddings/json.hpp"
+#include "sha256.hpp"
 
 // ============================================================================
 // CUDA / cuBLAS — preparacao da base (apenas macros e contexto, sem kernels)
@@ -4830,6 +4842,282 @@ static bool cuda_verify_p9(Model&, CudaModelBuffers&, cublasHandle_t_stub,
 // Data
 // ============================================================================
 
+// ============================================================================
+// Shards pretokenizados (uint16) + indice de offsets por linha
+//
+// Formato gravado por scripts/treino/pretokenizar.py:
+//   shard_NNNNN.tok: "NTSH" + u32 versao + u64 n_tok + 32B sha256(vocab) + u16[]
+//   shard_NNNNN.idx: "NTSI" + u32 versao + u64 n_lin + u32[n_lin + 1]
+//   shards_manifest.json: fonte/vocab com sha256, bos/eos, max_seq, shards
+//
+// O trainer valida o sha256 do vocab contra o manifest: se o vocabulario
+// mudou, os ids dos shards deixam de fazer sentido e o treino aborta.
+// ============================================================================
+
+struct ShardInfo {
+    std::string arquivo;
+    std::string indice;
+    std::uint64_t tokens = 0;
+    std::uint64_t linhas = 0;
+    std::string sha256;
+};
+
+struct ManifestShards {
+    int versao = 0;
+    int bos = 1, eos = 2;
+    int max_seq = 0;
+    std::uint64_t total_tokens = 0;
+    std::uint64_t total_linhas = 0;
+    std::string fonte, fonte_sha256, vocab, vocab_sha256, dtype;
+    std::vector<ShardInfo> shards;
+};
+
+static bool ler_manifest_shards(const std::string& path, ManifestShards& m,
+                                std::string& erro) {
+    std::ifstream f(path);
+    if (!f) {
+        erro = "nao foi possivel abrir o manifest: " + path;
+        return false;
+    }
+    nlohmann::json j;
+    try {
+        f >> j;
+    } catch (const std::exception& e) {
+        erro = std::string("manifest JSON invalido: ") + e.what();
+        return false;
+    }
+    try {
+        m.versao = j.value("versao", 0);
+        m.bos = j.value("bos", 1);
+        m.eos = j.value("eos", 2);
+        m.max_seq = j.value("max_seq", 0);
+        m.total_tokens = j.value("total_tokens", 0ull);
+        m.total_linhas = j.value("total_linhas", 0ull);
+        m.fonte = j.value("fonte", std::string());
+        m.fonte_sha256 = j.value("fonte_sha256", std::string());
+        m.vocab = j.value("vocab", std::string());
+        m.vocab_sha256 = j.value("vocab_sha256", std::string());
+        m.dtype = j.value("dtype", std::string());
+        for (const auto& s : j.at("shards")) {
+            ShardInfo info;
+            info.arquivo = s.at("arquivo").get<std::string>();
+            info.indice = s.at("indice").get<std::string>();
+            info.tokens = s.at("tokens").get<std::uint64_t>();
+            info.linhas = s.at("linhas").get<std::uint64_t>();
+            info.sha256 = s.value("sha256", std::string());
+            m.shards.push_back(std::move(info));
+        }
+    } catch (const std::exception& e) {
+        erro = std::string("manifest sem campo obrigatorio: ") + e.what();
+        return false;
+    }
+    if (m.shards.empty()) {
+        erro = "manifest sem shards";
+        return false;
+    }
+    return true;
+}
+
+// Fonte de sequencias: texto em RAM (legado) ou shards pretokenizados.
+struct FonteSequencias {
+    virtual ~FonteSequencias() = default;
+    virtual void definir_seed(unsigned s) = 0;
+    virtual void inicio_epoca(int epoca) = 0;
+    virtual bool proxima(std::vector<int>& out) = 0;
+    virtual std::uint64_t pos_global() const = 0;
+    virtual std::uint64_t total_linhas() const = 0;
+    virtual void pular_para(std::uint64_t) {}
+    virtual const ManifestShards* manifest() const { return nullptr; }
+};
+
+struct FonteTexto : FonteSequencias {
+    explicit FonteTexto(std::vector<std::vector<int>> d) : data(std::move(d)) {}
+
+    void definir_seed(unsigned s) override { seed = s; }
+
+    void inicio_epoca(int epoca) override {
+        std::mt19937 rng(seed + static_cast<unsigned>(epoca));
+        std::shuffle(data.begin(), data.end(), rng);
+        pos = 0;
+    }
+
+    bool proxima(std::vector<int>& out) override {
+        if (pos >= data.size()) return false;
+        out = data[pos++];
+        return true;
+    }
+
+    std::uint64_t pos_global() const override { return pos; }
+    std::uint64_t total_linhas() const override { return data.size(); }
+    void pular_para(std::uint64_t p) override { pos = static_cast<std::size_t>(p); }
+
+    std::vector<std::vector<int>> data;
+    std::size_t pos = 0;
+    unsigned seed = 42;
+};
+
+class FonteShards : public FonteSequencias {
+public:
+    bool abrir(const std::string& manifest_path, const std::string& dir,
+               std::string& erro) {
+        if (!ler_manifest_shards(manifest_path, man, erro)) return false;
+        if (man.versao != 1) {
+            erro = "versao de manifest nao suportada";
+            return false;
+        }
+        if (man.dtype != "uint16") {
+            erro = "dtype do manifest nao e uint16";
+            return false;
+        }
+        dir_ = dir;
+        offsets_.resize(man.shards.size());
+        for (std::size_t i = 0; i < man.shards.size(); ++i) {
+            const std::string p = dir_ + "/" + man.shards[i].indice;
+            std::ifstream f(p, std::ios::binary);
+            if (!f) {
+                erro = "nao foi possivel abrir o indice: " + p;
+                return false;
+            }
+            char magic[4];
+            std::uint32_t versao = 0;
+            std::uint64_t n_lin = 0;
+            if (!f.read(magic, 4) || std::memcmp(magic, "NTSI", 4) != 0 ||
+                !f.read(reinterpret_cast<char*>(&versao), 4) ||
+                !f.read(reinterpret_cast<char*>(&n_lin), 8)) {
+                erro = "cabecalho de indice invalido: " + p;
+                return false;
+            }
+            if (versao != 1 || n_lin != man.shards[i].linhas) {
+                erro = "indice com versao/linhas divergentes: " + p;
+                return false;
+            }
+            std::vector<std::uint32_t> off(n_lin + 1);
+            if (!f.read(reinterpret_cast<char*>(off.data()),
+                        static_cast<std::streamsize>(off.size() * sizeof(std::uint32_t)))) {
+                erro = "indice truncado: " + p;
+                return false;
+            }
+            if (off.back() != man.shards[i].tokens) {
+                erro = "indice nao fecha em tokens: " + p;
+                return false;
+            }
+            offsets_[i] = std::move(off);
+        }
+        return true;
+    }
+
+    void definir_seed(unsigned s) override { seed = s; }
+
+    void inicio_epoca(int epoca) override {
+        epoca_ = epoca;
+        ordem_.resize(man.shards.size());
+        for (std::size_t i = 0; i < ordem_.size(); ++i) ordem_[i] = i;
+        std::mt19937 rng(seed + static_cast<unsigned>(epoca) * 7919u);
+        std::shuffle(ordem_.begin(), ordem_.end(), rng);
+        si_ = 0;
+        li_ = 0;
+        pos_ = 0;
+        if (!ordem_.empty()) carregar_shard(ordem_[0]);
+    }
+
+    bool proxima(std::vector<int>& out) override {
+        while (si_ < ordem_.size()) {
+            const std::size_t shard = ordem_[si_];
+            const auto& off = offsets_[shard];
+            if (li_ + 1 >= off.size()) {
+                ++si_;
+                li_ = 0;
+                if (si_ < ordem_.size()) carregar_shard(ordem_[si_]);
+                continue;
+            }
+            const std::uint32_t ini = off[perm_[li_]];
+            const std::uint32_t fim = off[perm_[li_] + 1];
+            out.resize(fim - ini);
+            const std::uint16_t* src = tokens_.data() + ini;
+            for (std::uint32_t k = 0; k < fim - ini; ++k) out[k] = src[k];
+            ++li_;
+            ++pos_;
+            return true;
+        }
+        return false;
+    }
+
+    std::uint64_t pos_global() const override { return pos_; }
+    std::uint64_t total_linhas() const override { return man.total_linhas; }
+    const ManifestShards* manifest() const override { return &man; }
+
+    // Retoma no meio da epoca sem decodificar token algum: pula shards
+    // inteiros e posiciona o cursor de linhas no shard certo.
+    void pular_para(std::uint64_t alvo) override {
+        if (alvo <= pos_) return;
+        std::uint64_t restante = alvo;
+        while (si_ < ordem_.size()) {
+            const std::size_t shard = ordem_[si_];
+            const std::uint64_t n_lin = offsets_[shard].size() - 1;
+            if (restante < n_lin) {
+                li_ = static_cast<std::size_t>(restante);
+                pos_ += restante;
+                return;
+            }
+            restante -= n_lin;
+            pos_ += n_lin;
+            ++si_;
+            li_ = 0;
+            if (si_ < ordem_.size()) carregar_shard(ordem_[si_]);
+        }
+    }
+
+public:
+    ManifestShards man;
+
+private:
+    void carregar_shard(std::size_t idx) {
+        const std::string p = dir_ + "/" + man.shards[idx].arquivo;
+        std::ifstream f(p, std::ios::binary);
+        if (!f) {
+            std::cerr << "ERRO: nao foi possivel abrir o shard: " << p << "\n";
+            tokens_.clear();
+            return;
+        }
+        char magic[4];
+        std::uint32_t versao = 0;
+        std::uint64_t n_tok = 0;
+        char vocab_sha[32];
+        f.read(magic, 4);
+        f.read(reinterpret_cast<char*>(&versao), 4);
+        f.read(reinterpret_cast<char*>(&n_tok), 8);
+        f.read(vocab_sha, 32);
+        if (std::memcmp(magic, "NTSH", 4) != 0 || versao != 1) {
+            std::cerr << "ERRO: cabecalho de shard invalido: " << p << "\n";
+            tokens_.clear();
+            return;
+        }
+        tokens_.resize(n_tok);
+        f.read(reinterpret_cast<char*>(tokens_.data()),
+               static_cast<std::streamsize>(n_tok * sizeof(std::uint16_t)));
+
+        // Permutacao de linhas dentro do shard, reproduzivel por (seed, epoca).
+        const std::size_t n_lin = offsets_[idx].size() - 1;
+        perm_.resize(n_lin);
+        for (std::size_t i = 0; i < n_lin; ++i) perm_[i] = i;
+        std::mt19937 rng(seed ^ (static_cast<unsigned>(epoca_) * 104729u) ^
+                         static_cast<unsigned>(idx * 2654435761u));
+        std::shuffle(perm_.begin(), perm_.end(), rng);
+    }
+
+    std::string dir_;
+    std::vector<std::vector<std::uint32_t>> offsets_;
+    std::vector<std::uint16_t> tokens_;
+    std::vector<std::size_t> perm_;
+    std::vector<std::size_t> ordem_;
+    std::size_t si_ = 0;
+    std::size_t li_ = 0;
+    std::uint64_t pos_ = 0;
+    int epoca_ = 0;
+    unsigned seed = 42;
+};
+
+
 std::vector<std::vector<int>> load_data(const std::string& path,
                                         BPETokenizer& tk, int max_seq) {
     std::vector<std::vector<int>> seqs;
@@ -4859,6 +5147,108 @@ std::vector<std::vector<int>> load_data(const std::string& path,
 }
 
 // ============================================================================
+// Estado de treino, retomada e rotacao de checkpoints
+// ============================================================================
+
+struct EstadoTreino {
+    int versao = 1;
+    int epoca = 1;
+    int max_seq = 0;
+    unsigned seed = 42;
+    std::uint64_t pos_global = 0;   // linhas consumidas na epoca atual
+    std::uint64_t total_linhas = 0;
+    long gtok = 0;
+    long step = 0;
+    std::string vocab_sha256;
+    std::string manifest;
+    std::string checkpoint;         // caminho do .bin correspondente
+};
+
+static bool salvar_estado(const std::string& path, const EstadoTreino& e) {
+    nlohmann::json j;
+    j["versao"] = e.versao;
+    j["epoca"] = e.epoca;
+    j["max_seq"] = e.max_seq;
+    j["seed"] = e.seed;
+    j["pos_global"] = e.pos_global;
+    j["total_linhas"] = e.total_linhas;
+    j["gtok"] = e.gtok;
+    j["step"] = e.step;
+    j["vocab_sha256"] = e.vocab_sha256;
+    j["manifest"] = e.manifest;
+    j["checkpoint"] = e.checkpoint;
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream f(tmp);
+        if (!f) return false;
+        f << j.dump(2) << "\n";
+        if (!f.good()) return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    return !ec;
+}
+
+static bool carregar_estado(const std::string& path, EstadoTreino& e) {
+    std::ifstream f(path);
+    if (!f) return false;
+    nlohmann::json j;
+    try {
+        f >> j;
+    } catch (const std::exception&) {
+        return false;
+    }
+    e.versao = j.value("versao", 1);
+    e.epoca = j.value("epoca", 1);
+    e.max_seq = j.value("max_seq", 0);
+    e.seed = j.value("seed", 42u);
+    e.pos_global = j.value("pos_global", 0ull);
+    e.total_linhas = j.value("total_linhas", 0ull);
+    e.gtok = j.value("gtok", 0L);
+    e.step = j.value("step", 0L);
+    e.vocab_sha256 = j.value("vocab_sha256", std::string());
+    e.manifest = j.value("manifest", std::string());
+    e.checkpoint = j.value("checkpoint", std::string());
+    return true;
+}
+
+static std::string nome_checkpoint(const std::string& dir, long gtok) {
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "ckpt_tok%012ld.bin", gtok);
+    return dir + "/" + buf;
+}
+
+// Mantem apenas os `manter` checkpoints mais recentes (bin + state).
+static void podar_checkpoints(const std::string& dir, int manter) {
+    if (manter <= 0) return;
+    std::error_code ec;
+    std::vector<std::pair<long, std::string>> cks;
+    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) break;
+        if (!e.is_regular_file()) continue;
+        const std::string nome = e.path().filename().string();
+        if (nome.rfind("ckpt_tok", 0) != 0) continue;
+        if (e.path().extension() != ".bin") continue;
+        try {
+            const long tok = std::stol(nome.substr(8, 12));
+            cks.emplace_back(tok, e.path().string());
+        } catch (const std::exception&) {
+        }
+    }
+    if (static_cast<int>(cks.size()) <= manter) return;
+    std::sort(cks.begin(), cks.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    const int remover = static_cast<int>(cks.size()) - manter;
+    for (int i = 0; i < remover; ++i) {
+        std::filesystem::remove(cks[i].second, ec);
+        std::filesystem::remove(cks[i].second + ".state.json", ec);
+        std::filesystem::remove(cks[i].second + ".json", ec);
+        std::cout << "[checkpoint] removido (rotacao): " << cks[i].second
+                  << "\n";
+    }
+}
+
+// ============================================================================
 // Main
 // ============================================================================
 
@@ -4877,6 +5267,15 @@ int main(int argc, char** argv) {
     bool pesos_explicit = false;
     std::string save_pesos_path;
     std::string init_pesos_path;
+    // Shards pretokenizados, retomada e rotacao de checkpoints.
+    std::string pretok;        // diretorio com shards_manifest.json
+    std::string shards_dir;    // onde estao os .tok/.idx (default: pretok)
+    std::string save_dir;      // checkpoints com rotacao
+    std::string estado_path;   // caminho do estado (default: derivado)
+    long keep = 3;
+    unsigned seed = 42;
+    bool retomar = false;
+    bool gates_only = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -4924,6 +5323,16 @@ int main(int argc, char** argv) {
         else if (a == "--heads" && i + 1 < argc) heads = std::stoi(argv[++i]);
         else if (a == "--max-tokens" && i + 1 < argc) max_tokens = std::stol(argv[++i]);
         else if (a == "--save-pesos" && i + 1 < argc) save_pesos_path = argv[++i];
+        else if (a == "--pretok" && i + 1 < argc) pretok = argv[++i];
+        else if (a == "--shards-dir" && i + 1 < argc) shards_dir = argv[++i];
+        else if (a == "--save-dir" && i + 1 < argc) save_dir = argv[++i];
+        else if (a == "--keep" && i + 1 < argc) keep = std::stol(argv[++i]);
+        else if (a == "--seed" && i + 1 < argc) {
+            seed = static_cast<unsigned>(std::stoul(argv[++i]));
+        }
+        else if (a == "--state" && i + 1 < argc) estado_path = argv[++i];
+        else if (a == "--retomar") retomar = true;
+        else if (a == "--gates-only") gates_only = true;
         else if (a == "--eval-only" || a == "--avaliar") eval_only = true;
     }
 
@@ -4938,10 +5347,30 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    if (save_every > 0 && !eval_only && save_pesos_path.empty()) {
-        std::cerr << "ERRO: --save-every exige --save-pesos (destino dos "
-                     "checkpoints)." << std::endl;
+    if (save_every > 0 && !eval_only && save_pesos_path.empty() &&
+        save_dir.empty()) {
+        std::cerr << "ERRO: --save-every exige --save-dir (rotacao) ou "
+                     "--save-pesos (destino dos checkpoints)." << std::endl;
         return 2;
+    }
+    if (keep < 0) {
+        std::cerr << "ERRO: --keep exige um inteiro >= 0." << std::endl;
+        return 2;
+    }
+    if (!save_dir.empty() && save_every <= 0) {
+        std::cerr << "ERRO: --save-dir exige --save-every (intervalo de tokens)."
+                  << std::endl;
+        return 2;
+    }
+    if (!save_dir.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(save_dir, ec);
+        if (ec) {
+            std::cerr << "ERRO: nao foi possivel criar --save-dir: " << save_dir
+                      << " (" << ec.message() << ")" << std::endl;
+            return 1;
+        }
+        if (shards_dir.empty() && !pretok.empty()) shards_dir = pretok;
     }
     if (save_every > 0 && eval_only) {
         std::cerr << "AVISO: --save-every ignorado em --eval-only." << std::endl;
@@ -4981,6 +5410,63 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::cout << "Vocab: " << tk.vocab_size << "\n";
+
+    // ------------------------------------------------------------------
+    // Shards pretokenizados: valida manifesto e sha256 do vocabulario
+    // ------------------------------------------------------------------
+    ManifestShards pretok_man;
+    bool tem_pretok = !pretok.empty();
+    if (tem_pretok) {
+        const std::string manifest_path = pretok + "/shards_manifest.json";
+        std::string erro;
+        if (!ler_manifest_shards(manifest_path, pretok_man, erro)) {
+            std::cerr << "ERRO: " << erro << std::endl;
+            return 1;
+        }
+        if (pretok_man.max_seq != max_seq) {
+            std::cerr << "ERRO: max_seq do manifest (" << pretok_man.max_seq
+                      << ") difere de --max-seq (" << max_seq << ")."
+                      << std::endl;
+            return 1;
+        }
+        if (pretok_man.bos != tk.bos_id || pretok_man.eos != tk.eos_id) {
+            std::cerr << "ERRO: bos/eos do manifest (" << pretok_man.bos << "/"
+                      << pretok_man.eos << ") diferem do vocab ("
+                      << tk.bos_id << "/" << tk.eos_id << ")." << std::endl;
+            return 1;
+        }
+        const std::string vocab_sha = natacha::sha256_arquivo(vocab);
+        if (vocab_sha.empty()) {
+            std::cerr << "ERRO: nao foi possivel calcular o sha256 de "
+                      << vocab << std::endl;
+            return 1;
+        }
+        if (vocab_sha != pretok_man.vocab_sha256) {
+            std::cerr << "ERRO: vocab mudou desde a pretokenizacao.\n"
+                      << "  vocab atual:    " << vocab_sha << "\n"
+                      << "  manifest espera: " << pretok_man.vocab_sha256
+                      << "\n  Regenere os shards ou use o vocab original."
+                      << std::endl;
+            return 1;
+        }
+        std::cout << "Pretok: " << pretok_man.shards.size() << " shards, "
+                  << pretok_man.total_tokens << " tokens, "
+                  << pretok_man.total_linhas << " linhas (vocab sha ok)\n";
+    }
+
+    if (retomar && pretok.empty()) {
+        std::cerr << "AVISO: --retomar sem --pretok retomara no texto em RAM "
+                     "(shuffle reproduzivel)." << std::endl;
+    }
+    if (retomar && estado_path.empty()) {
+        if (!save_dir.empty()) estado_path = save_dir + "/estado.json";
+        else if (!save_pesos_path.empty()) estado_path = save_pesos_path + ".state.json";
+        else {
+            std::cerr << "ERRO: --retomar exige --state, --save-dir ou "
+                         "--save-pesos para localizar o estado." << std::endl;
+            return 2;
+        }
+    }
 
     // ------------------------------------------------------------------
     // Avaliação no holdout (somente forward, sem backward nem sgd_step)
@@ -5041,6 +5527,49 @@ int main(int argc, char** argv) {
     // ------------------------------------------------------------------
     // Treino
     // ------------------------------------------------------------------
+    // ------------------------------------------------------------------
+    // Retomada: le o estado e usa o checkpoint indicado como pesos iniciais
+    // ------------------------------------------------------------------
+    EstadoTreino est;
+    bool retomando = false;
+    if (retomar) {
+        if (!carregar_estado(estado_path, est)) {
+            std::cerr << "ERRO: nao foi possivel carregar o estado de retomada: "
+                      << estado_path << std::endl;
+            return 1;
+        }
+        if (est.versao != 1) {
+            std::cerr << "ERRO: versao de estado nao suportada: " << est.versao
+                      << std::endl;
+            return 1;
+        }
+        if (est.max_seq != max_seq) {
+            std::cerr << "ERRO: max_seq do estado (" << est.max_seq
+                      << ") difere de --max-seq (" << max_seq << ")." << std::endl;
+            return 1;
+        }
+        if (tem_pretok && !est.vocab_sha256.empty() &&
+            est.vocab_sha256 != pretok_man.vocab_sha256) {
+            std::cerr << "ERRO: vocab do estado difere do manifest dos shards."
+                      << std::endl;
+            return 1;
+        }
+        if (!est.checkpoint.empty()) {
+            if (!init_pesos_path.empty() && init_pesos_path != est.checkpoint) {
+                std::cerr << "AVISO: --init-pesos (" << init_pesos_path
+                          << ") sera ignorado; retomando de " << est.checkpoint
+                          << std::endl;
+            }
+            init_pesos_path = est.checkpoint;
+        }
+        retomando = true;
+        std::cout << "[retomar] estado=" << estado_path << " epoca=" << est.epoca
+                  << " pos=" << est.pos_global << " gtok=" << est.gtok
+                  << " step=" << est.step
+                  << " ckpt=" << (est.checkpoint.empty() ? "-" : est.checkpoint)
+                  << "\n";
+    }
+
     if (!init_pesos_path.empty()) {
         ModelConfig init_cfg;
         if (!load_config(init_pesos_path + ".json", init_cfg)) {
@@ -5062,9 +5591,6 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-
-    auto data = load_data(treino, tk, max_seq);
-    std::cout << "Sequências: " << data.size() << "\n";
 
     Model model(tk.vocab_size, dim, layers, max_seq, ff, heads);
     if (!init_pesos_path.empty() && !model.load_pesos(init_pesos_path)) {
@@ -5143,145 +5669,187 @@ int main(int argc, char** argv) {
     }
 #endif  // __CUDACC__
 
-    const int batch_size = std::max(1, batch);
-    long gtok = 0;
-    int step = 0;
-    long next_save_tok = save_every;
-
+    if (gates_only) {
 #ifdef __CUDACC__
-    // Loop de treino na GPU: forward_device + loss_backward_device +
-    // sgd_step_device por lote, com sincronizacao de pesos para o host.
-    for (int ep = 1; ep <= epochs && gtok < max_tokens; ++ep) {
-        float eloss = 0;
-        int cnt = 0;
-        int next_print = 100;
-        std::mt19937 rng(ep);
-        std::shuffle(data.begin(), data.end(), rng);
-        auto st = std::chrono::steady_clock::now();
-        for (size_t i = 0; i < data.size() && gtok < max_tokens; ) {
-            // T4: monta o lote (o ultimo pode ser parcial) respeitando
-            // max_tokens, como no loop por sequencia anterior.
-            size_t fim = i;
-            long gtok_lote = gtok;
-            while (fim < data.size() &&
-                   static_cast<int>(fim - i) < batch_size &&
-                   gtok_lote < max_tokens) {
-                gtok_lote += data[fim].size();
-                ++fim;
-            }
-            const int bs = static_cast<int>(fim - i);
-            if (bs <= 0) break;
-
-            // Acumula gradientes na GPU, normalizando pelo tamanho real do lote.
-            model.zero_grad();
-            buffers.zero_grads_device();
-            const float escala = 1.0 / static_cast<float>(bs);
-            float loss_lote = 0.0;
-            for (size_t k = i; k < fim; ++k) {
-                const int s = (int)data[k].size();
-                buffers.allocate_activations(s);
-                buffers.upload_ids(data[k]);
-                buffers.forward_device(s, cuda_ctx.handle);
-                loss_lote += buffers.loss_backward_device(s, escala,
-                                                          cuda_ctx.handle);
-                gtok += data[k].size();
-            }
-            eloss += loss_lote;
-            cnt += bs;
-            buffers.sgd_step_device(lr, cuda_ctx.handle);
-            step++;
-            i = fim;
-
-            if (cnt >= next_print) {
-                std::cout << "  tok=" << gtok << " loss=" << std::setprecision(4)
-                          << eloss / cnt << " batch=" << bs << "\n";
-                while (next_print <= cnt) next_print += 100;
-            }
-            if (save_every > 0 && gtok >= next_save_tok) {
-                // Sincroniza pesos atualizados na device com o Model CPU antes
-                // de salvar o checkpoint NATC v1.
-                buffers.download_weights(model);
-                std::cout << "[checkpoint] tok=" << gtok << " salvando em: "
-                          << save_pesos_path << "\n";
-                if (!model.save_pesos_atomic(save_pesos_path)) {
-                    std::cerr << "ERRO: falha no salvamento periodico em tok="
-                              << gtok << "; encerrando." << std::endl;
-                    return 1;
-                }
-                std::cout << "[checkpoint] tok=" << gtok << " salvo: "
-                          << save_pesos_path << "\n";
-                while (next_save_tok <= gtok) {
-                    if (next_save_tok > std::numeric_limits<long>::max() - save_every) {
-                        next_save_tok = 0;
-                        break;
-                    }
-                    next_save_tok += save_every;
-                }
-            }
-        }
-        auto en = std::chrono::steady_clock::now();
-        double secs = std::chrono::duration<double>(en - st).count();
-        std::cout << "Epoch " << ep << " loss=" << std::setprecision(4)
-                  << (cnt ? eloss / cnt : 0.0)
-                  << " tok=" << gtok << " " << secs << "s\n";
-        if (gtok >= max_tokens) break;
-
-        std::vector<int> prompt = {tk.bos_id};
-        auto gen = model.generate(prompt, 30);
-        std::cout << "  Sample: " << tk.decode(gen) << "\n";
-    }
+        std::cout << "[gates] P2-P9 OK; encerrando sem treinar." << std::endl;
+        return 0;
 #else
-    // Loop de treino na CPU (sem CUDA): mantem o caminho original.
-    for (int ep = 1; ep <= epochs && gtok < max_tokens; ++ep) {
+        std::cerr << "ERRO: --gates-only exige build CUDA (nvcc)." << std::endl;
+        return 1;
+#endif
+    }
+
+    // ------------------------------------------------------------------
+    // Fonte de sequencias: shards pretokenizados ou texto em RAM (legado)
+    // ------------------------------------------------------------------
+    std::unique_ptr<FonteSequencias> fonte_owner;
+    if (tem_pretok) {
+        auto fs = std::make_unique<FonteShards>();
+        std::string erro;
+        const std::string dir = shards_dir.empty() ? pretok : shards_dir;
+        if (!fs->abrir(pretok + "/shards_manifest.json", dir, erro)) {
+            std::cerr << "ERRO: " << erro << std::endl;
+            return 1;
+        }
+        fs->definir_seed(seed);
+        fonte_owner = std::move(fs);
+    } else {
+        auto data = load_data(treino, tk, max_seq);
+        if (data.empty()) {
+            std::cerr << "ERRO: nenhuma sequencia valida em " << treino
+                      << std::endl;
+            return 1;
+        }
+        auto ft = std::make_unique<FonteTexto>(std::move(data));
+        ft->definir_seed(seed);
+        fonte_owner = std::move(ft);
+    }
+    FonteSequencias& fonte = *fonte_owner;
+    std::cout << "Fonte: " << (tem_pretok ? "shards pretokenizados" : "texto")
+              << " | linhas=" << fonte.total_linhas()
+              << " | seed=" << seed << "\n";
+
+    const int batch_size = std::max(1, batch);
+    long gtok = retomando ? est.gtok : 0;
+    long step = retomando ? est.step : 0;
+    long next_save_tok = save_every;
+    if (save_every > 0) {
+        if (gtok >= next_save_tok) {
+            next_save_tok = (gtok / save_every + 1) * save_every;
+        }
+    }
+    const int epoca_inicial = retomando ? std::max(1, est.epoca) : 1;
+    std::uint64_t pular = retomando ? est.pos_global : 0;
+
+    // Estado gravado junto de cada checkpoint; permite retomar sem decodificar
+    // token algum (pos_global + shuffle reproduzivel por seed/epoca).
+    long ultimo_salvo = -1;
+    auto salvar_checkpoint = [&](int ep) -> bool {
+        if (save_dir.empty() && save_pesos_path.empty()) return true;  // nada a salvar
+        if (gtok == ultimo_salvo) return true;  // nada mudou desde o ultimo save
+#ifdef __CUDACC__
+        buffers.download_weights(model);
+#endif
+        std::string ckpt_path;
+        if (!save_dir.empty()) ckpt_path = nome_checkpoint(save_dir, gtok);
+        else ckpt_path = save_pesos_path;
+
+        std::cout << "[checkpoint] tok=" << gtok << " pos=" << fonte.pos_global()
+                  << " epoca=" << ep << " -> " << ckpt_path << "\n";
+        if (!model.save_pesos_atomic(ckpt_path)) {
+            std::cerr << "ERRO: falha no checkpoint em tok=" << gtok
+                      << "; encerrando." << std::endl;
+            return false;
+        }
+
+        EstadoTreino atual;
+        atual.epoca = ep;
+        atual.max_seq = max_seq;
+        atual.seed = seed;
+        atual.pos_global = fonte.pos_global();
+        atual.total_linhas = fonte.total_linhas();
+        atual.gtok = gtok;
+        atual.step = step;
+        atual.vocab_sha256 = pretok_man.vocab_sha256;
+        atual.manifest = pretok.empty() ? std::string()
+                                        : pretok + "/shards_manifest.json";
+        atual.checkpoint = ckpt_path;
+
+        std::string st_path = estado_path;
+        if (st_path.empty()) {
+            st_path = save_dir.empty() ? ckpt_path + ".state.json"
+                                       : save_dir + "/estado.json";
+        }
+        if (!salvar_estado(st_path, atual)) {
+            std::cerr << "ERRO: falha ao gravar o estado em " << st_path
+                      << std::endl;
+            return false;
+        }
+        if (!save_dir.empty()) podar_checkpoints(save_dir, static_cast<int>(keep));
+        std::cout << "[checkpoint] salvo: " << ckpt_path
+                  << " (estado: " << st_path << ")\n";
+        ultimo_salvo = gtok;
+        return true;
+    };
+
+    int ultima_epoca = epoca_inicial - 1;
+    for (int ep = epoca_inicial; ep <= epochs && gtok < max_tokens; ++ep) {
+        fonte.inicio_epoca(ep);
+        if (pular > 0) {
+            fonte.pular_para(pular);
+            if (fonte.pos_global() < pular) {
+                // A epoca terminou antes do ponto salvo (estado de fim de
+                // epoca): nada a consumir nela, segue para a proxima.
+                std::cout << "[retomar] epoca " << ep
+                          << " ja consumida; avancando." << std::endl;
+                pular = 0;
+                continue;
+            }
+            std::cout << "[retomar] epoca " << ep << " a partir da linha "
+                      << fonte.pos_global() << "/" << fonte.total_linhas()
+                      << std::endl;
+            pular = 0;
+        }
+        ultima_epoca = ep;
+
         float eloss = 0;
         int cnt = 0;
         int next_print = 100;
-        std::mt19937 rng(ep);
-        std::shuffle(data.begin(), data.end(), rng);
         auto st = std::chrono::steady_clock::now();
-        for (size_t i = 0; i < data.size() && gtok < max_tokens; ) {
-            // T4: monta o lote (o ultimo pode ser parcial) respeitando
-            // max_tokens, como no loop por sequencia anterior.
-            size_t fim = i;
-            long gtok_lote = gtok;
-            while (fim < data.size() &&
-                   static_cast<int>(fim - i) < batch_size &&
-                   gtok_lote < max_tokens) {
-                gtok_lote += data[fim].size();
-                ++fim;
+        std::vector<std::vector<int>> lote;
+
+        while (gtok < max_tokens) {
+            // Lote sempre completo (o orcamento de tokens e checado apenas
+            // entre lotes). Isso garante que retomar de um checkpoint produza
+            // exatamente a mesma trajetoria de um treino ininterrupto.
+            lote.clear();
+            while (static_cast<int>(lote.size()) < batch_size) {
+                std::vector<int> seq;
+                if (!fonte.proxima(seq)) break;
+                lote.push_back(std::move(seq));
             }
-            const int bs = static_cast<int>(fim - i);
+            const int bs = static_cast<int>(lote.size());
             if (bs <= 0) break;
 
             // Acumula gradientes normalizando pelo tamanho real do lote.
             model.zero_grad();
-            const float escala = 1.0 / static_cast<float>(bs);
-            float loss_lote = 0.0;
-            for (size_t k = i; k < fim; ++k) {
-                loss_lote += model.compute_loss_and_backward(data[k], escala);
-                gtok += data[k].size();
+            const float escala = 1.0f / static_cast<float>(bs);
+            float loss_lote = 0.0f;
+#ifdef __CUDACC__
+            buffers.zero_grads_device();
+            for (const auto& seq : lote) {
+                const int s = static_cast<int>(seq.size());
+                buffers.allocate_activations(s);
+                buffers.upload_ids(seq);
+                buffers.forward_device(s, cuda_ctx.handle);
+                loss_lote += buffers.loss_backward_device(s, escala,
+                                                          cuda_ctx.handle);
+                gtok += static_cast<long>(seq.size());
             }
+#else
+            for (const auto& seq : lote) {
+                loss_lote += model.compute_loss_and_backward(seq, escala);
+                gtok += static_cast<long>(seq.size());
+            }
+#endif
             eloss += loss_lote;
             cnt += bs;
+#ifdef __CUDACC__
+            buffers.sgd_step_device(lr, cuda_ctx.handle);
+#else
             model.sgd_step(lr);
+#endif
             step++;
-            i = fim;
 
             if (cnt >= next_print) {
                 std::cout << "  tok=" << gtok << " loss=" << std::setprecision(4)
                           << eloss / cnt << " batch=" << bs << "\n";
                 while (next_print <= cnt) next_print += 100;
             }
-            if (save_every > 0 && gtok >= next_save_tok) {
-                std::cout << "[checkpoint] tok=" << gtok << " salvando em: "
-                          << save_pesos_path << "\n";
-                if (!model.save_pesos_atomic(save_pesos_path)) {
-                    std::cerr << "ERRO: falha no salvamento periodico em tok="
-                              << gtok << "; encerrando." << std::endl;
-                    return 1;
-                }
-                std::cout << "[checkpoint] tok=" << gtok << " salvo: "
-                          << save_pesos_path << "\n";
+
+            const bool hora = save_every > 0 && gtok >= next_save_tok;
+            if (hora) {
+                if (!salvar_checkpoint(ep)) return 1;
                 while (next_save_tok <= gtok) {
                     if (next_save_tok > std::numeric_limits<long>::max() - save_every) {
                         next_save_tok = 0;
@@ -5291,18 +5859,29 @@ int main(int argc, char** argv) {
                 }
             }
         }
+
         auto en = std::chrono::steady_clock::now();
         double secs = std::chrono::duration<double>(en - st).count();
         std::cout << "Epoch " << ep << " loss=" << std::setprecision(4)
-                  << (cnt ? eloss / cnt : 0.0)
-                  << " tok=" << gtok << " " << secs << "s\n";
+                  << (cnt ? eloss / cnt : 0.0) << " tok=" << gtok << " "
+                  << secs << "s\n";
+
+        // Fim de epoca: estado consistente mesmo sem checkpoint periodico.
+        if (gtok < max_tokens) {
+            if (!salvar_checkpoint(ep)) return 1;
+        }
         if (gtok >= max_tokens) break;
 
         std::vector<int> prompt = {tk.bos_id};
         auto gen = model.generate(prompt, 30);
         std::cout << "  Sample: " << tk.decode(gen) << "\n";
     }
-#endif  // __CUDACC__
+    (void)ultima_epoca;
+
+    // Estado final (permite retomar de novo apos o termino).
+    if (gtok > 0) {
+        if (!salvar_checkpoint(std::max(1, ultima_epoca))) return 1;
+    }
 
     std::cout << "\n=== Geração ===\n";
     for (const auto& p : {"Oi Natacha", "Como vai", "O que você acha"}) {

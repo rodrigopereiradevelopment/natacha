@@ -16,6 +16,10 @@ Estado real do documento em Dezembro/2026. Este arquivo lista o que está conclu
 | Tokenizer BPE 16k (pré-treino) | Concluída | `vocab_16k.json` com `unk=0, bos=1, eos=2, pad=3, user=4, assistant=5`; treinado em amostra de 399,8 MB (Carolina 55% + Madras1 real 45%) |
 | Paridade C++ ↔ sentencepiece | Concluída | 99,998% (631.048/631.059 linhas idênticas); NFKC próprio em `src/embeddings/nfkc.hpp` com tabelas geradas |
 | Corpus de pré-treino 1,5B tokens | Concluído (dados fora do Git) | `dados/corpus_mix/mix_treino.txt`: 3.964.434 linhas, 846.377.277 palavras, ~1.500.000.000 tokens; boilerplate 1,05%; duplicatas 0,255% |
+| Pretokenização em shards uint16 | Concluída | 23 shards (`dados/pretok_16k`, 2,9 GB), 1.507.557.666 tokens em 4.139.239 linhas; manifesto com sha256 do vocab e offsets por linha |
+| Loader por shard + retomada | Concluído | `--pretok/--save-dir/--save-every/--keep/--retomar/--state/--seed`; retomada bit-a-bit idêntica ao treino ininterrupto |
+| Rotação local de checkpoints | Concluído | Checkpoint a cada 10M tokens, mantém os `--keep 3` últimos `.bin` de ~335 MB (config 512d/8L) |
+| Piloto 250M no Kaggle (GPU) | Preparado, não executado | `scripts/treino/kaggle_piloto_250m.sh` compila, roda gates P2–P9 e só então treina |
 | Fases 8 a 10 | Planejadas / Longo Prazo | Escala GPU, Sótão Quântico, LLM Completa |
 | Fase A — Persona | Documentada, implementação pendente | PERSONALIDADE.md v3.1 |
 | Fase C — Félix | Documentado, implementação pendente | FELIX.md v2.2 |
@@ -44,6 +48,23 @@ Fontes: Carolina (wik/leg/jud/uni/soc/pub) 55% + Madras1 real filtrado 45%; `dat
 - Auditoria: boilerplate 1,05% (treino) e 0,15% (holdout), limite 5%; duplicatas exatas 0,255% no treino.
 - Tokens/palavra medidos por fonte (BPE 16k): 1,71 (madras1) a 1,85 (jud); `<unk>` ≤ 0,071%.
 - Os textos e a amostra do tokenizer ficam fora do Git (`.gitignore`); entram apenas metadados, `mix_meta.json`, auditorias e hashes.
+
+### Pretokenização (shards uint16)
+
+- `scripts/treino/pretokenizar.py` converte o mix em shards binários: `shard_NNNNN.tok` (`"NTSH"` + versão + `n_tok` + 32 B do sha256 do vocab + `uint16[]`) e `shard_NNNNN.idx` (`"NTSI"` + versão + `n_lin` + `uint32[n_lin+1]` com offsets).
+- `shards_manifest.json` guarda `fonte_sha256`, `vocab_sha256`, `bos/eos`, `max_seq` e a lista de shards com tamanho/hashes. É versionado; `.tok`/`.idx` ficam fora do Git.
+- Resultado: 23 shards, 1.507.557.666 tokens, 4.139.239 linhas, 2,9 GB, `max_id=15999`. Linhas com mais de 512 tokens (168.140) são fatiadas em janelas de 510 ids com bos/eos próprios (nada é truncado).
+- O trainer valida `sha256(vocab_16k.json)` contra o manifesto e aborta se o vocabulário mudou.
+- `max_id=15999` é o emoji 🥉 (não é `<|pad|>`): nenhum id especial vaza para o treino.
+
+### Retomada e checkpoints
+
+- `--save-dir DIR --save-every N --keep 3` grava `ckpt_tok<12 dígitos>.bin` (+ `.json`) e `DIR/estado.json` (época, `pos_global`, `gtok`, `step`, seed, sha do vocab, checkpoint). A rotação apaga os marcos antigos (`.bin`, `.json` e `.state.json`).
+- `--retomar` lê `estado.json`, carrega o checkpoint indicado e pula direto para a linha salva, sem decodificar token algum; o shuffle de shards/linhas é reproduzível por `(seed, época)`.
+- Verificado: treino contínuo até 41k tokens e treino interrompido em 20k + retomada produzem **o mesmo sha256** de pesos. Para isso o lote é sempre completo — `--max-tokens` é checado só entre lotes.
+- `--gates-only` roda P2–P9 (paridade GPU↔Eigen) e sai com 0 sem treinar; exige build CUDA.
+- `scripts/treino/subir_marcos_hf.py` envia os marcos de 25M/50M tokens para o Hugging Face (token em `HF_TOKEN`, ledger local idempotente, `--loop` para rodar como hook).
+- `scripts/treino/kaggle_piloto_250m.sh` compila com `nvcc`, roda `--gates-only` e então o piloto de 250M com rotação/retomada; se `HF_REPO` estiver definido, sobe os marcos em paralelo.
 
 ### Tokenizer e paridade
 

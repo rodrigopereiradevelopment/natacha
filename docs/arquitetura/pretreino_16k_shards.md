@@ -1,0 +1,149 @@
+# Pré-treino 16k — pretokenização, shards e retomada
+
+Este documento descreve o caminho rápido para pré-treinar o Transformer
+`16k / 512d / 8L / ff=2048 / max_seq=512` (~41,9M parâmetros) sem tokenizar o
+corpus a cada execução e sem carregá-lo inteiro na RAM.
+
+## Por que shards
+
+O caminho antigo (`--treino mix_treino.txt`) fazia duas coisas caras:
+
+- tokenização BPE de 5,2 GB em 1 thread (~31 min, ~2,8 MB/s);
+- `vector<vector<int>>` com ~4M de linhas (~7 GB de RAM).
+
+Com os shards uint16 o treino abre em segundos, usa ~130 MB por shard e o
+restante fica em disco.
+
+## Formato dos shards
+
+Gerados por `scripts/treino/pretokenizar.py` (little-endian):
+
+```
+shard_NNNNN.tok
+  "NTSH"            4 B
+  versão            u32 = 1
+  n_tok             u64
+  sha256(vocab)     32 B
+  tokens            u16[n_tok]
+
+shard_NNNNN.idx
+  "NTSI"            4 B
+  versão            u32 = 1
+  n_lin             u64
+  offsets           u32[n_lin + 1]   início de cada linha + sentinela
+```
+
+`shards_manifest.json` registra `fonte_sha256`, `vocab_sha256`, `bos/eos`,
+`max_seq`, `total_tokens`, `total_linhas` e, por shard, tokens/linhas/bytes e
+sha256 do `.tok` e do `.idx`.
+
+Cada linha vira `[bos] + ids + [eos]`. Linhas com mais de `max_seq` tokens são
+**fatiadas** em janelas de `max_seq - 2` ids, cada uma com bos/eos próprios —
+nada é truncado.
+
+Gerar (≈20 min para o mix de 1,5B):
+
+```bash
+python3 scripts/treino/pretokenizar.py \
+    --entrada dados/corpus_mix/mix_treino.txt \
+    --saida-dir dados/pretok_16k \
+    --vocab dados/embeddings/bpe_16k/vocab_16k.json \
+    --model dados/embeddings/bpe_16k/bpe_16k.model \
+    --max-seq 512 --tokens-por-shard 67108864
+```
+
+Saída atual: 23 shards, 1.507.557.666 tokens, 4.139.239 linhas, 2,9 GB.
+
+## Treino com shards
+
+```bash
+./main_train_cuda_v2 --pretok dados/pretok_16k \
+    --vocab dados/embeddings/bpe_16k/vocab_16k.json \
+    --dim 512 --layers 8 --ff 2048 --max-seq 512 --heads 1 \
+    --epochs 1 --batch 8 --lr 3e-4 --seed 42 \
+    --max-tokens 250000000 \
+    --save-dir ckpts --save-every 10000000 --keep 3 \
+    --save-pesos ckpts/final.bin
+```
+
+Flags novas:
+
+| Flag | Efeito |
+|------|--------|
+| `--pretok DIR` | usa `DIR/shards_manifest.json` em vez de `--treino` |
+| `--shards-dir DIR` | onde estão os `.tok/.idx` (default: o próprio `--pretok`) |
+| `--save-dir DIR` | checkpoints versionados + `estado.json` + rotação |
+| `--save-every N` | grava checkpoint a cada N tokens |
+| `--keep K` | mantém os K últimos `ckpt_tok*.bin` (default 3) |
+| `--retomar` | retoma do estado salvo |
+| `--state ARQ` | caminho do estado (default: `DIR/estado.json`) |
+| `--seed N` | semente do shuffle de shards/linhas |
+| `--gates-only` | roda P2–P9 e sai sem treinar (só build CUDA) |
+
+O trainer confere `sha256(vocab_16k.json)` contra o manifesto; se o vocabulário
+mudou, aborta em vez de usar ids inconsistentes.
+
+## Retomada
+
+Cada checkpoint grava `estado.json`:
+
+```json
+{
+  "versao": 1,
+  "epoca": 1,
+  "max_seq": 512,
+  "seed": 42,
+  "pos_global": 1621,
+  "total_linhas": 4139239,
+  "gtok": 600234,
+  "step": 811,
+  "vocab_sha256": "53f9bb12…",
+  "manifest": "dados/pretok_16k/shards_manifest.json",
+  "checkpoint": "ckpts/ckpt_tok000000600234.bin"
+}
+```
+
+`--retomar` carrega esse checkpoint e posiciona o cursor em `pos_global` sem
+decodificar token algum. O shuffle é reproduzível por `(seed, época)`:
+
+- ordem dos shards: `mt19937(seed + época*7919)`;
+- permutação de linhas dentro do shard: `mt19937(seed ^ época*104729 ^ shard*2654435761)`.
+
+Para a retomada ser **bit-a-bit** igual ao treino ininterrupto, o lote é sempre
+completo e `--max-tokens` só é checado entre lotes (o excesso é de no máximo
+`batch` sequências). Verificado com sha256 dos pesos.
+
+## Rotação de checkpoints
+
+`--keep 3` mantém apenas os três `ckpt_tok*.bin` mais recentes (≈1 GB na config
+512d/8L, 335 MB cada). Os marcos maiores devem ser preservados fora da máquina:
+
+```bash
+export HF_TOKEN=hf_...
+python3 scripts/treino/subir_marcos_hf.py \
+    --save-dir ckpts --repo-id usuario/natacha-16k \
+    --marcos 25000000,50000000 --private --loop 600
+```
+
+O script envia o primeiro checkpoint que cruzou cada marco (`.bin` + `.json` e,
+quando corresponde, o `estado.json`) e registra em `ckpts/subidos_hf.json` para
+não reenviar.
+
+## Kaggle
+
+`scripts/treino/kaggle_piloto_250m.sh`:
+
+1. compila com `nvcc` (`CUDA_ARCH=sm_75` para T4, `sm_60` para P100);
+2. roda `--gates-only` (P2–P9, GPU vs Eigen) e aborta se divergir;
+3. treina 250M tokens com `--save-every 10000000 --keep 3`;
+4. sobe os marcos de 25M/50M se `HF_REPO` estiver definido.
+
+```bash
+PRETOK_DIR=/kaggle/input/natacha-pretok-16k \
+HF_REPO=usuario/natacha-16k HF_TOKEN=hf_... \
+    bash scripts/treino/kaggle_piloto_250m.sh
+```
+
+Os shards (2,9 GB) vão como Kaggle Dataset. `OUT_DIR` fica em
+`/kaggle/working/natacha_ckpts`; se a sessão cair, rodar de novo retoma pelo
+`estado.json` (`RETOMAR=1`, default).
