@@ -233,6 +233,8 @@ inline float gelu_grad(float x) {
 // Cobre ordinais, elipse, super/subscritos, ligaduras, largura total, espacos
 // Unicode, fracoes vulgares, numeros circulados/romanos e alguns simbolos.
 // Nao altera o vocab.json nem o formato NATC v1.
+#include "nfkc.hpp"
+
 static void nfkc_append_utf8(std::string& out, unsigned cp) {
     if (cp < 0x80) {
         out.push_back(static_cast<char>(cp));
@@ -283,6 +285,10 @@ static const char* nfkc_roman(unsigned cp) {
 }
 
 static std::string normalizar_nfkc(const std::string& in) {
+    return natacha::nfkc_normalizar(in);
+}
+
+[[maybe_unused]] static std::string normalizar_nfkc_legado(const std::string& in) {
     std::string out;
     out.reserve(in.size() + in.size() / 4);
     std::size_t i = 0;

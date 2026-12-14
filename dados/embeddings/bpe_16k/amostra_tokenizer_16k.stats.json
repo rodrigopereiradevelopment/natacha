@@ -1,0 +1,68 @@
+{
+  "amostra_path": "dados/embeddings/bpe_16k/amostra_tokenizer_16k.txt",
+  "alvo_bytes": 419430400,
+  "bytes_escritos": 419206852,
+  "linhas": 631059,
+  "carolina_frac": 0.55,
+  "leg_cap_frac": 0.2,
+  "seed": 42,
+  "por_fonte": {
+    "wik": {
+      "grupo": "carolina",
+      "path": "dados/corpus_carolina/texto/wik_treino.txt",
+      "bytes_disponiveis": 2600455347,
+      "alvo_bytes": 139594557,
+      "bytes_escritos": 139435233,
+      "linhas": 217520
+    },
+    "leg": {
+      "grupo": "carolina",
+      "path": "dados/corpus_carolina/texto/leg_treino.txt",
+      "bytes_disponiveis": 3693521426,
+      "alvo_bytes": 46137344,
+      "bytes_escritos": 46129521,
+      "linhas": 61628
+    },
+    "jud": {
+      "grupo": "carolina",
+      "path": "dados/corpus_carolina/texto/jud_treino.txt",
+      "bytes_disponiveis": 733950509,
+      "alvo_bytes": 39399060,
+      "bytes_escritos": 39412693,
+      "linhas": 50765
+    },
+    "uni": {
+      "grupo": "carolina",
+      "path": "dados/corpus_carolina/texto/uni_treino.txt",
+      "bytes_disponiveis": 77914033,
+      "alvo_bytes": 4182488,
+      "bytes_escritos": 4191424,
+      "linhas": 6388
+    },
+    "soc": {
+      "grupo": "carolina",
+      "path": "dados/corpus_carolina/texto/soc_treino.txt",
+      "bytes_disponiveis": 21957628,
+      "alvo_bytes": 1178703,
+      "bytes_escritos": 1180920,
+      "linhas": 2047
+    },
+    "pub": {
+      "grupo": "carolina",
+      "path": "dados/corpus_carolina/texto/pub_treino.txt",
+      "bytes_disponiveis": 3624496,
+      "alvo_bytes": 194565,
+      "bytes_escritos": 196664,
+      "linhas": 279
+    },
+    "madras1": {
+      "grupo": "madras1",
+      "path": "dados/corpus_madras1_real/texto/madras1_treino.txt",
+      "bytes_disponiveis": 3312442973,
+      "alvo_bytes": 188743680,
+      "bytes_escritos": 188660397,
+      "linhas": 292432
+    }
+  },
+  "sha256": "9b2f6b22b813bfeed07c3bd79c2179e287695b565660474e09e9624897c7b4aa"
+}

@@ -166,6 +166,8 @@ main_train_debug
 main_train*
 # Excecao: nao ignorar o espelho CUDA do treinador (historico + futuro backend cuBLAS).
 !src/embeddings/main_train_cuda.cu
+# Excecao: trainer v2 (float32, config dinamica, NATC v1 em double).
+!src/treino/main_train_cuda_v2.cu
 typescript
 
 # Backups de código
@@ -185,3 +187,31 @@ dados/embeddings/relatorios/
 dados/embeddings/treino_final.txt
 dados/embeddings/treino_final_50M_antigo.txt
 dados/embeddings/fase6_datasets/
+
+# Corpus de extração 5B (Madras1, streaming) — não versionar
+dados/corpus_5b/
+dados/corpus_5b_limpo/
+
+# ============================================================
+# 6. CORPORA NOVOS (Carolina, Madras1 real, mix 1.5B tokens)
+#    Dados de treino ficam fora do Git; so metadados/hashes entram.
+# ============================================================
+dados/corpus_real/
+
+# Carolina: XMLs baixados + texto extraido ficam fora; so metadados entram
+dados/corpus_carolina/*
+!dados/corpus_carolina/texto/
+dados/corpus_carolina/texto/*
+!dados/corpus_carolina/texto/stats.json
+
+# Madras1 real: idem (texto ~3 GB fora; stats e amostra pequena entram)
+dados/corpus_madras1_real/*
+!dados/corpus_madras1_real/texto/
+dados/corpus_madras1_real/texto/*
+!dados/corpus_madras1_real/texto/stats.json
+!dados/corpus_madras1_real/texto/amostra_*.txt
+
+# Mix final de 1.5B tokens: so metadados/hashes entram
+dados/corpus_mix/*.txt
+dados/embeddings/bpe_16k/amostra_tokenizer_16k.txt
+dados/embeddings/bpe_16k/*.log

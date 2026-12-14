@@ -1,0 +1,35 @@
+{
+  "criado_em": "2026-12-14T01:54:51.787349+00:00",
+  "vocab_size": 16000,
+  "model_type": "bpe",
+  "input": "/home/rodrigo/natacha/dados/embeddings/bpe_16k/amostra_tokenizer_16k.txt",
+  "input_sha256": "9b2f6b22b813bfeed07c3bd79c2179e287695b565660474e09e9624897c7b4aa",
+  "input_bytes": 419206852,
+  "vocab_json_sha256": "53f9bb122f209ff02bf246a4201f7ca40ffd760dcca5a9ee37151bbe88721b3c",
+  "especiais": {
+    "unk": {
+      "piece": "<|unk|>",
+      "id": 0
+    },
+    "bos": {
+      "piece": "<|bos|>",
+      "id": 1
+    },
+    "eos": {
+      "piece": "<|eos|>",
+      "id": 2
+    },
+    "pad": {
+      "piece": "<|pad|>",
+      "id": 3
+    },
+    "user": {
+      "piece": "<|user|>",
+      "id": 4
+    },
+    "assistant": {
+      "piece": "<|assistant|>",
+      "id": 5
+    }
+  }
+}
