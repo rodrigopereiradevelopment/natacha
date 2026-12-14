@@ -481,11 +481,18 @@ public:
             return false;
         }
 
-        if (!pegar_especial("<unk>", unk_id) ||
-            !pegar_especial("<s>", bos_id) ||
-            !pegar_especial("</s>", eos_id) ||
-            !pegar_especial("<pad>", pad_id)) {
-            std::cerr << "ERRO: vocab sem os tokens especiais <unk>/<s>/</s>/<pad>: "
+        // Aceita as duas convencoes de nomes: a do BPE v2 (8000) e a do
+        // BPE 16k (<|unk|>/<|bos|>/<|eos|>/<|pad|>).
+        if (!(pegar_especial("<unk>", unk_id) ||
+              pegar_especial("<|unk|>", unk_id)) ||
+            !(pegar_especial("<s>", bos_id) ||
+              pegar_especial("<|bos|>", bos_id)) ||
+            !(pegar_especial("</s>", eos_id) ||
+              pegar_especial("<|eos|>", eos_id)) ||
+            !(pegar_especial("<pad>", pad_id) ||
+              pegar_especial("<|pad|>", pad_id))) {
+            std::cerr << "ERRO: vocab sem tokens especiais "
+                         "(<unk>/<s>/</s>/<pad> ou <|unk|>/<|bos|>/<|eos|>/<|pad|>): "
                       << path << "\n";
             return false;
         }

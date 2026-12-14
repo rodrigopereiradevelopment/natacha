@@ -55,6 +55,11 @@ g++ -std=c++17 -O3 -I./src/embeddings -I./src/attention_eigen \
   `--save-every` com checkpoints atômicos e inferência.
 - Formato NATC v1: `magic 0x4E415443`, `version 1`, `vocab=8000`, `dim=256`,
   `layers=4`, `max_seq=128`, `ff=1024`, `58.371.176` bytes.
+- Config de pré-treino (BPE 16k, `dim=512`, `layers=8`, `max_seq=512`,
+  `ff=2048`, H=1, ~41,9M parâmetros): NATC v1 grava `335.059.080` bytes por
+  checkpoint (o formato continua em `double`).
+- O `chat_cli` aceita as duas convenções de especiais: `<unk>/<s>/</s>/<pad>`
+  (BPE v2) e `<|unk|>/<|bos|>/<|eos|>/<|pad|>` (BPE 16k).
 - Chat: lê o `.bin` diretamente (sem `output_pesos.json.json`), usa
   `holdout/fase6/bpe_v2/vocab.json`, flags `--pesos/--vocab/--max-tokens/--temp/--top-k/--seed`,
   comandos `ajuda/sair/limpar/temperatura/debug`, limite de 2048 chars por linha
