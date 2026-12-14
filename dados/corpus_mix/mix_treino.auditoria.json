@@ -1,0 +1,41 @@
+{
+  "arquivo": "dados/corpus_mix/mix_treino.txt",
+  "bytes": 5334814793,
+  "linhas": 3964434,
+  "linhas_boilerplate": 41691,
+  "taxa_boilerplate": 0.01051625528385641,
+  "taxa_boilerplate_chars": 0.010712731035197157,
+  "linhas_duplicadas": 10098,
+  "taxa_duplicadas": 0.002547147966140942,
+  "tamanho_linha": {
+    "min": 198,
+    "max": 276547,
+    "media": 1345.6687115991842
+  },
+  "marcadores_fortes": {
+    "clique aqui": 14573,
+    "leia mais": 12619,
+    "política de privacidade": 6040,
+    "termos de uso": 1584,
+    "faça login": 420,
+    "aviso legal": 351,
+    "voltar ao topo": 283,
+    "politica de privacidade": 170,
+    "faça o login": 142,
+    "aceitar cookies": 114,
+    "compartilhe essa": 108,
+    "todos os direitos reservados": 103,
+    "compartilhe esta": 71,
+    "assine nossa newsletter": 40,
+    "aceitar todos os cookies": 16
+  },
+  "exemplos": [
+    "Vandalismo, inclusive redirecionamentos inflamatórios, páginas que existem só para desacreditar o seu sujeito, absurdo evidente, ou linguagem inarticulada Publicidade ou outro spam sem conteúdo relevante (mas não um arti",
+    "42% precisariam receber na rua mesmo uma dica sobre como e com o que poderiam contribuir 25% precisariam saber que as suas contribiuições seriam \"valorizadas e mantidas\" 33% achariam importante saber o \"benefício\" que a ",
+    "Podcast - prentende-se propor atividade de storytelling onde os pares poderão compartilhar experiências de inteligência coletiva a partir de suas vivências. RSS - como elemento de conectividade do ambiente virtual de apr",
+    "Seguindo as tradições da Organização Desportiva Pan-Americana (ODEPA) e do Movimento Olímpico, foi apresentado, em sua estrutura, um segmento protocolar, composto pelo desfile de apresentação das delegações, discursos da",
+    "Contas de twitter e de email da Wikimedia Brasil Pessoal, temos duas contas de twitter (@WikimediaBrasil e @Wikimedia_br), ambas sendo atualizadas. Da mesma forma, temos duas contas de email no domínio @wikimedia.org, wm"
+  ],
+  "limite": 0.05,
+  "passou": true
+}

@@ -1,0 +1,17 @@
+{
+  "arquivo": "dados/corpus_carolina/texto/wik_treino.txt",
+  "linhas_total": 4052095,
+  "linhas_nao_vazias": 4052095,
+  "palavras": 402915866,
+  "tokens_bpe_v2": 740378607,
+  "tokens_unk": 330514,
+  "media_palavras_por_linha": 99.434,
+  "media_tokens_por_linha": 182.715,
+  "linhas_curtas_lt10": 259,
+  "linhas_url": 47691,
+  "letras": 1980478444,
+  "letras_maiusculas": 103174095,
+  "linhas_caixa_alta_60pct_20letras": 1063,
+  "duplicatas_exatas": 45857,
+  "linhas_unicas": 4006238
+}

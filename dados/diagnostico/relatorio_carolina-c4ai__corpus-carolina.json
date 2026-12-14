@@ -1,0 +1,16 @@
+{
+  "versao_script": "auditar_candidato_v2",
+  "repo": "carolina-c4ai/corpus-carolina",
+  "seed": 42,
+  "n_solicitado": 100,
+  "status": "erro_amostragem",
+  "licenca": {
+    "repo": "carolina-c4ai/corpus-carolina",
+    "license_tag": "cc-by-4.0",
+    "license_section": "",
+    "license_found_in_text": false,
+    "card_status": "ok",
+    "card_error": null
+  },
+  "erro": "falha ao abrir dataset: [Errno 2] No such file or directory: '/home/rodrigo/.cache/huggingface/datasets/carolina-c4ai___corpus-carolina/carolina-93cf6a7a474e4b7d/2.0.1/8cbbb378c54662121e22d286a49bfd5db61fd5fa73d64690bfa20dd14e7cacd4.incomplete/dataset_info.json'"
+}

@@ -1,0 +1,17 @@
+{
+  "arquivo": "dados/corpus_carolina/texto/soc_treino.txt",
+  "linhas_total": 38132,
+  "linhas_nao_vazias": 38132,
+  "palavras": 3841488,
+  "tokens_bpe_v2": 6623958,
+  "tokens_unk": 3514,
+  "media_palavras_por_linha": 100.742,
+  "media_tokens_por_linha": 173.711,
+  "linhas_curtas_lt10": 8,
+  "linhas_url": 33,
+  "letras": 16469071,
+  "letras_maiusculas": 634036,
+  "linhas_caixa_alta_60pct_20letras": 132,
+  "duplicatas_exatas": 7,
+  "linhas_unicas": 38125
+}

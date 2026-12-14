@@ -1,0 +1,16 @@
+{
+  "versao_script": "auditar_candidato_v2",
+  "repo": "Madras1/corpus-ptbr-v1",
+  "seed": 42,
+  "n_solicitado": 100,
+  "status": "erro_amostragem",
+  "licenca": {
+    "repo": "Madras1/corpus-ptbr-v1",
+    "license_tag": null,
+    "license_section": "",
+    "license_found_in_text": false,
+    "card_status": "erro",
+    "card_error": "dataset: process() takes no keyword arguments | model: 404 Client Error. (Request ID: Root=1-6b1df089-64c43e1906aa63527468d9f5;b0a8c2d8-b02b-41e2-a3c4-4450f6adf70e)\n\nRepository Not Found for url: https://huggingface.co/Madras1/corpus-ptbr-v1/resolve/main/README.md.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication"
+  },
+  "erro": "falha ao abrir dataset: process() takes no keyword arguments"
+}

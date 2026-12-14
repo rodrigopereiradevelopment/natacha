@@ -1,0 +1,16 @@
+{
+  "versao_script": "auditar_candidato_v2",
+  "repo": "rishiraj/portuguesechat",
+  "seed": 42,
+  "n_solicitado": 100,
+  "status": "erro_amostragem",
+  "licenca": {
+    "repo": "rishiraj/portuguesechat",
+    "license_tag": null,
+    "license_section": "",
+    "license_found_in_text": false,
+    "card_status": "erro",
+    "card_error": "dataset: process() takes no keyword arguments | model: 404 Client Error. (Request ID: Root=1-6b1dee38-1628e2b6238caa185e94025a;36129b8e-66d5-443e-8a39-7df230a6e7b3)\n\nRepository Not Found for url: https://huggingface.co/rishiraj/portuguesechat/resolve/main/README.md.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication"
+  },
+  "erro": "falha ao abrir dataset: process() takes no keyword arguments"
+}

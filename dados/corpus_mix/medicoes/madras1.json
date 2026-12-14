@@ -1,0 +1,17 @@
+{
+  "arquivo": "dados/corpus_madras1_real/texto/madras1_treino.txt",
+  "linhas_total": 5132175,
+  "linhas_nao_vazias": 5132175,
+  "palavras": 509782262,
+  "tokens_bpe_v2": 871599011,
+  "tokens_unk": 621390,
+  "media_palavras_por_linha": 99.3306,
+  "media_tokens_por_linha": 169.83,
+  "linhas_curtas_lt10": 2128,
+  "linhas_url": 57982,
+  "letras": 2561729775,
+  "letras_maiusculas": 114548353,
+  "linhas_caixa_alta_60pct_20letras": 15401,
+  "duplicatas_exatas": 12261,
+  "linhas_unicas": 5119914
+}

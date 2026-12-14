@@ -1,0 +1,17 @@
+{
+  "arquivo": "dados/corpus_carolina/texto/leg_treino.txt",
+  "linhas_total": 4933602,
+  "linhas_nao_vazias": 4933602,
+  "palavras": 572246001,
+  "tokens_bpe_v2": 1012276725,
+  "tokens_unk": 437,
+  "media_palavras_por_linha": 115.989,
+  "media_tokens_por_linha": 205.18,
+  "linhas_curtas_lt10": 0,
+  "linhas_url": 15968,
+  "letras": 2704945750,
+  "letras_maiusculas": 273778655,
+  "linhas_caixa_alta_60pct_20letras": 46641,
+  "duplicatas_exatas": 124034,
+  "linhas_unicas": 4809568
+}

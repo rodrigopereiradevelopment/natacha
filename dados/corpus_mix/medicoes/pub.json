@@ -1,0 +1,17 @@
+{
+  "arquivo": "dados/corpus_carolina/texto/pub_treino.txt",
+  "linhas_total": 5202,
+  "linhas_nao_vazias": 5202,
+  "palavras": 600880,
+  "tokens_bpe_v2": 1043322,
+  "tokens_unk": 2,
+  "media_palavras_por_linha": 115.509,
+  "media_tokens_por_linha": 200.562,
+  "linhas_curtas_lt10": 0,
+  "linhas_url": 64,
+  "letras": 2767597,
+  "letras_maiusculas": 86632,
+  "linhas_caixa_alta_60pct_20letras": 1,
+  "duplicatas_exatas": 3,
+  "linhas_unicas": 5199
+}

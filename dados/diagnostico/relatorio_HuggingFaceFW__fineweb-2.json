@@ -1,0 +1,16 @@
+{
+  "versao_script": "auditar_candidato_v2",
+  "repo": "HuggingFaceFW/fineweb-2",
+  "seed": 42,
+  "n_solicitado": 100,
+  "status": "erro_amostragem",
+  "licenca": {
+    "repo": "HuggingFaceFW/fineweb-2",
+    "license_tag": null,
+    "license_section": "",
+    "license_found_in_text": false,
+    "card_status": "erro",
+    "card_error": "dataset: process() takes no keyword arguments | model: 404 Client Error. (Request ID: Root=1-6b1df09d-2ecb256362ee617001ae908c;981bafe6-6679-478c-9d73-7e0c4f52bd4d)\n\nRepository Not Found for url: https://huggingface.co/HuggingFaceFW/fineweb-2/resolve/main/README.md.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication"
+  },
+  "erro": "falha ao abrir dataset: process() takes no keyword arguments"
+}

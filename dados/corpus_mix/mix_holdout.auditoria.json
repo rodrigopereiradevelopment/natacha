@@ -1,0 +1,24 @@
+{
+  "arquivo": "dados/corpus_mix/mix_holdout.txt",
+  "bytes": 1775989,
+  "linhas": 1370,
+  "linhas_boilerplate": 2,
+  "taxa_boilerplate": 0.00145985401459854,
+  "taxa_boilerplate_chars": 0.0014104817090646396,
+  "linhas_duplicadas": 0,
+  "taxa_duplicadas": 0.0,
+  "tamanho_linha": {
+    "min": 618,
+    "max": 3698,
+    "media": 1296.3423357664233
+  },
+  "marcadores_fortes": {
+    "clique aqui": 2
+  },
+  "exemplos": [
+    "Category:!Artigos com qualidade estimada automaticamente Sugiro acrescentar aspectos importantes da participação francesa nas guerra da Independência Americana. Não se pode falar do assunto sem mencionar o Exército de La",
+    "\"Mário de Andrade em 'Paraíso'.\" \"Modern Language Studies\" 22,3 (1992), pp. Perrone, Charles A. \"Realizando São Paulo: Representações de Vanguarda de uma Cosmópolis Brasileira\". \"Latin American Music Review\" 22, 1 (2002)"
+  ],
+  "limite": 0.05,
+  "passou": true
+}

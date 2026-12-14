@@ -1,0 +1,19 @@
+{
+  "versao_script": "auditar_candidato_v2",
+  "repo": "oscar-corpus/OSCAR",
+  "seed": 42,
+  "n_solicitado": 100,
+  "status": "erro_amostragem",
+  "licenca": {
+    "repo": "oscar-corpus/OSCAR",
+    "license_tag": [
+      "cc0-1.0"
+    ],
+    "license_section": "",
+    "license_found_in_text": false,
+    "card_status": "ok",
+    "card_error": null,
+    "license_mencionada_no_texto": true
+  },
+  "erro": "falha ao abrir dataset: Dataset 'oscar-corpus/OSCAR' is a gated dataset on the Hub. Visit the dataset page at https://huggingface.co/datasets/oscar-corpus/OSCAR to ask for access."
+}

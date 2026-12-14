@@ -1,0 +1,16 @@
+{
+  "versao_script": "auditar_candidato_v2",
+  "repo": "pierreguillou/pt-wikipedia",
+  "seed": 42,
+  "n_solicitado": 100,
+  "status": "erro_amostragem",
+  "licenca": {
+    "repo": "pierreguillou/pt-wikipedia",
+    "license_tag": null,
+    "license_section": "",
+    "license_found_in_text": false,
+    "card_status": "erro",
+    "card_error": "dataset: 404 Client Error. (Request ID: Root=1-6b1dee09-625e1d0a5c870f9e1bb5fc6c;bd62a01d-d470-47f1-bbd2-da8f9c75b273)\n\nRepository Not Found for url: https://huggingface.co/datasets/pierreguillou/pt-wikipedia/resolve/main/README.md.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication | model: 404 Client Error. (Request ID: Root=1-6b1dee09-4b24dbb95052415a5ef03960;eeecf1bc-71d0-49d1-9f54-3d0aeb94a459)\n\nRepository Not Found for url: https://huggingface.co/pierreguillou/pt-wikipedia/resolve/main/README.md.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication"
+  },
+  "erro": "falha ao abrir dataset: Dataset 'pierreguillou/pt-wikipedia' doesn't exist on the Hub or cannot be accessed."
+}

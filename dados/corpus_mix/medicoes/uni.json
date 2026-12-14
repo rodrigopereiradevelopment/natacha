@@ -1,0 +1,17 @@
+{
+  "arquivo": "dados/corpus_carolina/texto/uni_treino.txt",
+  "linhas_total": 118994,
+  "linhas_nao_vazias": 118994,
+  "palavras": 11724443,
+  "tokens_bpe_v2": 20135492,
+  "tokens_unk": 4,
+  "media_palavras_por_linha": 98.5297,
+  "media_tokens_por_linha": 169.214,
+  "linhas_curtas_lt10": 2,
+  "linhas_url": 17277,
+  "letras": 60460238,
+  "letras_maiusculas": 2971761,
+  "linhas_caixa_alta_60pct_20letras": 5,
+  "duplicatas_exatas": 3197,
+  "linhas_unicas": 115797
+}

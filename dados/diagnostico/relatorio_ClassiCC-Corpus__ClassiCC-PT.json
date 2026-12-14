@@ -1,0 +1,16 @@
+{
+  "versao_script": "auditar_candidato_v2",
+  "repo": "ClassiCC-Corpus/ClassiCC-PT",
+  "seed": 42,
+  "n_solicitado": 100,
+  "status": "erro_amostragem",
+  "licenca": {
+    "repo": "ClassiCC-Corpus/ClassiCC-PT",
+    "license_tag": null,
+    "license_section": "",
+    "license_found_in_text": false,
+    "card_status": "erro",
+    "card_error": "dataset: process() takes no keyword arguments | model: 404 Client Error. (Request ID: Root=1-6b1df084-1a01a2c662d3ae6a3f754eb0;c990968a-cbdf-4c23-9691-484aa6947c52)\n\nRepository Not Found for url: https://huggingface.co/ClassiCC-Corpus/ClassiCC-PT/resolve/main/README.md.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication"
+  },
+  "erro": "falha ao abrir dataset: process() takes no keyword arguments"
+}

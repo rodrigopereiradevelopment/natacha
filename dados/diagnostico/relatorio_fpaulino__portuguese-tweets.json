@@ -1,0 +1,16 @@
+{
+  "versao_script": "auditar_candidato_v2",
+  "repo": "fpaulino/portuguese-tweets",
+  "seed": 42,
+  "n_solicitado": 100,
+  "status": "erro_amostragem",
+  "licenca": {
+    "repo": "fpaulino/portuguese-tweets",
+    "license_tag": null,
+    "license_section": "",
+    "license_found_in_text": false,
+    "card_status": "erro",
+    "card_error": "dataset: 404 Client Error. (Request ID: Root=1-6b1dee3d-192334c046280a9824d3ef66;38ff837f-756b-4b05-8584-e3d297e31c15)\n\nEntry Not Found for url: https://huggingface.co/datasets/fpaulino/portuguese-tweets/resolve/main/README.md. | model: 404 Client Error. (Request ID: Root=1-6b1dee3e-525b9f3a75cac8e8446fc81e;406e7389-ef51-491a-8c94-ea31630e718e)\n\nRepository Not Found for url: https://huggingface.co/fpaulino/portuguese-tweets/resolve/main/README.md.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication"
+  },
+  "erro": "falha ao abrir dataset: process() takes no keyword arguments"
+}

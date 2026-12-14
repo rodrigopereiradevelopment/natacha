@@ -1,0 +1,16 @@
+{
+  "versao_script": "auditar_candidato_v2",
+  "repo": "neuralmind/portuguese-corpus",
+  "seed": 42,
+  "n_solicitado": 100,
+  "status": "erro_amostragem",
+  "licenca": {
+    "repo": "neuralmind/portuguese-corpus",
+    "license_tag": null,
+    "license_section": "",
+    "license_found_in_text": false,
+    "card_status": "erro",
+    "card_error": "dataset: 404 Client Error. (Request ID: Root=1-6b1dee0e-2b1b24ad47b6d8103330f20d;0c4dd30d-0c83-45dc-8478-d40ff787a61b)\n\nRepository Not Found for url: https://huggingface.co/datasets/neuralmind/portuguese-corpus/resolve/main/README.md.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication | model: 404 Client Error. (Request ID: Root=1-6b1dee0e-690dcb4371d5675b0d5c6c8d;b9db947c-e76c-4d8b-9c3b-92b94dd529fa)\n\nRepository Not Found for url: https://huggingface.co/neuralmind/portuguese-corpus/resolve/main/README.md.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication"
+  },
+  "erro": "falha ao abrir dataset: Dataset 'neuralmind/portuguese-corpus' doesn't exist on the Hub or cannot be accessed."
+}

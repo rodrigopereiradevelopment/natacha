@@ -1,0 +1,16 @@
+{
+  "versao_script": "auditar_candidato_v2",
+  "repo": "jvanz/portuguese_wikipedia_sentences",
+  "seed": 42,
+  "n_solicitado": 100,
+  "status": "erro_amostragem",
+  "licenca": {
+    "repo": "jvanz/portuguese_wikipedia_sentences",
+    "license_tag": null,
+    "license_section": "",
+    "license_found_in_text": false,
+    "card_status": "erro",
+    "card_error": "dataset: 404 Client Error. (Request ID: Root=1-6b1dee30-4d6d038d589c85f919a59dba;19447461-916e-451f-87e1-3ca7c46f0237)\n\nEntry Not Found for url: https://huggingface.co/datasets/jvanz/portuguese_wikipedia_sentences/resolve/main/README.md. | model: 404 Client Error. (Request ID: Root=1-6b1dee30-08ddb08d4f1e86fc5cebd8b1;0ee3a697-30a3-4a83-a926-4c52b4907822)\n\nRepository Not Found for url: https://huggingface.co/jvanz/portuguese_wikipedia_sentences/resolve/main/README.md.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication"
+  },
+  "erro": "falha ao abrir dataset: process() takes no keyword arguments"
+}

@@ -1,0 +1,16 @@
+{
+  "versao_script": "auditar_candidato_v2",
+  "repo": "lf11/pt-br-corpus",
+  "seed": 42,
+  "n_solicitado": 100,
+  "status": "erro_amostragem",
+  "licenca": {
+    "repo": "lf11/pt-br-corpus",
+    "license_tag": null,
+    "license_section": "",
+    "license_found_in_text": false,
+    "card_status": "erro",
+    "card_error": "dataset: 404 Client Error. (Request ID: Root=1-6b1dee12-57bc14e21955f5a3132cf76e;b58b178f-5522-40ce-b3c0-0364b44d63da)\n\nRepository Not Found for url: https://huggingface.co/datasets/lf11/pt-br-corpus/resolve/main/README.md.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication | model: 404 Client Error. (Request ID: Root=1-6b1dee12-00a0d76207a324c76c531a0e;e2dd49e7-dbfc-442b-bc49-b828fe380915)\n\nRepository Not Found for url: https://huggingface.co/lf11/pt-br-corpus/resolve/main/README.md.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication"
+  },
+  "erro": "falha ao abrir dataset: Dataset 'lf11/pt-br-corpus' doesn't exist on the Hub or cannot be accessed."
+}
