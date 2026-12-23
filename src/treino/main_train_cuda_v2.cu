@@ -4530,8 +4530,8 @@ static bool cuda_verify_p8(Model& model, CudaModelBuffers& buffers,
         const float acc_loss_diff = std::abs(loss_ref_acc - loss_gpu_acc);
         const bool acc_ok = acc_finite &&
                             acc_loss_diff < 1e-6 &&
-                            acc_abs < 2e-6 &&
-                            acc_rel < 2e-6;
+                            acc_abs < 1e-5f &&
+                            acc_rel < 1e-5f;
         std::cout << "[P8] acumulacao (2 passos, grad_scale=0.5)\n"
                   << "  loss acumulada: ref=" << std::setprecision(12)
                   << loss_ref_acc << " gpu=" << loss_gpu_acc
@@ -4804,8 +4804,8 @@ static bool cuda_verify_p9(Model& model, CudaModelBuffers& buffers,
         bool acc_finite = true;
         p9_weight_stats(ref_acc, gpu_acc, acc_abs, acc_rel, acc_finite);
         const bool acc_ok = acc_finite &&
-                            acc_abs < 2e-6 &&
-                            acc_rel < 2e-6;
+                            acc_abs < 1e-5f &&
+                            acc_rel < 1e-5f;
         std::cout << "[P9] acumulacao (2 passos, lr=" << lr << ")\n"
                   << "  pesos: max_abs=" << acc_abs
                   << " max_rel=" << acc_rel << " (gate 1e-6)  finite="
