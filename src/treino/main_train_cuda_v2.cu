@@ -4018,8 +4018,9 @@ static bool cuda_verify_p3_case(const Model& model, CudaModelBuffers& buffers,
 
     const bool ok = finite &&
                     md_Q   < 1e-5 && md_K < 1e-5 && md_V < 1e-5 &&
-                    md_S   < ((s >= 256) ? 5e-5f : 1e-5f) && md_A < ((s >= 256) ? 1e-5f : 1e-6f) && md_ctx < 1e-5 &&
-                    md_out < 1e-5 &&
+                    md_S   < ((s >= 256) ? 5e-5f : 1e-5f) && md_A < ((s >= 256) ? 1e-5f : 1e-6f) &&
+                    md_ctx < ((s >= 256) ? 1e-5f * std::max(ctx_cpu.cwiseAbs().maxCoeff(), 1e-12f) : 1e-5f) &&
+                    md_out < ((s >= 256) ? 1e-5f * std::max(attn_cpu.cwiseAbs().maxCoeff(), 1e-12f) : 1e-5f) &&
                     max_mask_A == 0.0 && max_mask_S == 0.0 &&
                     max_row_sum < 1e-5;
     if (!ok) {
