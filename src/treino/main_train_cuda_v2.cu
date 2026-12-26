@@ -3971,6 +3971,11 @@ static bool cuda_verify_p3_case(const Model& model, CudaModelBuffers& buffers,
     const float md_A = maxDiff(cache.A.cast<float>(), A_gpu);
     const float md_ctx = maxDiff(ctx_cpu, ctx_gpu);
     const float md_out = maxDiff(attn_cpu, out_gpu);
+    std::cout << "[P3 medida] s=" << s
+              << " max|ctx_ref|=" << ctx_cpu.cwiseAbs().maxCoeff()
+              << " rel_ctx=" << md_ctx / ctx_cpu.cwiseAbs().maxCoeff()
+              << " max|out_ref|=" << attn_cpu.cwiseAbs().maxCoeff()
+              << " rel_out=" << md_out / attn_cpu.cwiseAbs().maxCoeff() << "\n";
 
     // Mascara exata, soma das linhas de A e sanidade numerica.
     float max_mask_A = 0.0f, max_mask_S = 0.0f, max_row_sum = 0.0f;
