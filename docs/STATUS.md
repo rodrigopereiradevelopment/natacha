@@ -44,10 +44,10 @@ Os checkpoints `.bin` não são versionados. Ficam em `/home/rodrigo/natacha_art
 Fontes: Carolina (wik/leg/jud/uni/soc/pub) 55% + Madras1 real filtrado 45%; `dat` fora e legislativo capado em 20% do orçamento Carolina (usado 11,9%).
 
 - `dados/corpus_mix/mix_treino.txt` — 3.964.434 linhas, 846.377.277 palavras, ~1,5B tokens, linhas empacotadas em ~448 tokens BPE (5,2 GB). SHA-256 `b44b0fa827effc26edcf04680cf5e483f6d9cfdfee0ebf6331b9cc2a2387c93e`.
-- `dados/corpus_mix/mix_holdout.txt` — 1.370 linhas, 282.350 palavras. SHA-256 `ed1dc326ccdbc31de3ebb6d17b5efdd9bdca0a5c51dfa7049ca8af3d297d9e85`.
+- `dados/corpus_mix/mix_holdout.txt` — 1.370 linhas, 282.350 palavras, 1,8 MB. **Exceção versionada** no Git (e não ignorada pelo `.gitignore`) para permitir a avaliação reproduzível em `--eval-only`, inclusive no Kaggle. SHA-256 `ed1dc326ccdbc31de3ebb6d17b5efdd9bdca0a5c51dfa7049ca8af3d297d9e85`.
 - Auditoria: boilerplate 1,05% (treino) e 0,15% (holdout), limite 5%; duplicatas exatas 0,255% no treino.
 - Tokens/palavra medidos por fonte (BPE 16k): 1,71 (madras1) a 1,85 (jud); `<unk>` ≤ 0,071%.
-- Os textos e a amostra do tokenizer ficam fora do Git (`.gitignore`); entram apenas metadados, `mix_meta.json`, auditorias e hashes.
+- Os textos de treino e a amostra do tokenizer ficam fora do Git (`.gitignore`); entram apenas metadados, `mix_meta.json`, auditorias, hashes e o `mix_holdout.txt` (exceção congelada de 1,8 MB descrita acima).
 
 ### Pretokenização (shards uint16)
 

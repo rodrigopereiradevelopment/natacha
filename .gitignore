@@ -213,6 +213,7 @@ dados/corpus_madras1_real/texto/*
 
 # Mix final de 1.5B tokens: so metadados/hashes entram
 dados/corpus_mix/*.txt
+!dados/corpus_mix/mix_holdout.txt
 dados/embeddings/bpe_16k/amostra_tokenizer_16k.txt
 dados/embeddings/bpe_16k/*.log
 
