@@ -52,6 +52,7 @@
  *   ./main_train_cuda_v2 --eval-only --pesos checkpoint.bin \
  *       --vocab dados/embeddings/bpe_16k/vocab_16k.json \
  *       --holdout dados/corpus_mix/mix_holdout.txt
+ *   (por padrao usa ate 2 GPUs visiveis; --eval-cpu forca o fallback CPU)
  *
  * Observacao: o otimizador continua SGD puro (sem Adam/momentum). O piloto
  * de 250M tokens deve decidir se vale trocar por AdamW antes dos 1,5B.
@@ -185,6 +186,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 #include <chrono>
@@ -235,7 +237,8 @@ struct CudaContext {
     size_t vram_free = 0;
     size_t vram_total = 0;
 
-    CudaContext() {
+    explicit CudaContext(int device = -1) {
+        if (device >= 0) CUDA_CHECK(cudaSetDevice(device));
         CUDA_CHECK(cudaGetDevice(&device_id));
         cudaDeviceProp prop;
         CUDA_CHECK(cudaGetDeviceProperties(&prop, device_id));
@@ -508,6 +511,11 @@ struct CudaModelBuffers {
     // devolve a loss media por token. Retorna 0.0 sem tocar em nada se s < 2.
     float compute_loss_device(int s, float grad_scale, cublasHandle_t handle);
 
+    // Avaliacao somente-forward: soma da cross-entropy de s-1 tokens. Le
+    // d_logits/d_ids e escreve apenas d_row_loss; nao toca em gradientes,
+    // pesos nem no workspace de backward (d_dlogits).
+    float eval_loss_device(int s);
+
     // [P8] backward completo a partir das ativacoes salvas pelo forward.
     // Pre-condicao: compute_loss_device(s, ...) ja executado neste mesmo s.
     void backward_device(int s, cublasHandle_t handle);
@@ -578,6 +586,7 @@ struct CudaModelBuffers {
                           cublasHandle_t_stub) {}
     void linear_db_device(const float*, float*, int, int) {}
     float compute_loss_device(int, float, cublasHandle_t_stub) { return 0.0; }
+    float eval_loss_device(int) { return 0.0; }
     void backward_device(int, cublasHandle_t_stub) {}
     float loss_backward_device(int, float, cublasHandle_t_stub) { return 0.0; }
     void download_dlogits(float*, int) const {}
@@ -2964,6 +2973,34 @@ __global__ void softmax_xent_kernel(
     }
 }
 
+// Cross-entropy somente-forward para avaliacao (holdout). Espelha a conta da
+// referencia CPU (eval_loss): apenas a loss por linha; nao gera gradiente.
+__global__ void xent_eval_kernel(
+    const float* __restrict__ d_logits,
+    const int*    __restrict__ d_ids,
+    float*       __restrict__ d_row_loss,
+    int s, int vocab) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= s) return;
+    if (i >= s - 1) {
+        d_row_loss[i] = 0.0f;
+        return;
+    }
+    const float* lg = d_logits + (size_t)i * vocab;
+    float mx = lg[0];
+    for (int j = 1; j < vocab; ++j) {
+        if (lg[j] > mx) mx = lg[j];
+    }
+    float soma = 0.0f;
+    for (int j = 0; j < vocab; ++j) {
+        soma += expf(lg[j] - mx);
+    }
+    int tgt = d_ids[i + 1];
+    if (tgt < 0 || tgt >= vocab) tgt = 0;
+    const float p = expf(lg[tgt] - mx) / soma;
+    d_row_loss[i] = -logf(p > 1e-9f ? p : 1e-9f);
+}
+
 // ============================================================================
 // [P9] Kernel CUDA: SGD (peso -= lr * gradiente) e zeragem de gradiente
 // ============================================================================
@@ -3644,6 +3681,33 @@ float CudaModelBuffers::compute_loss_device(int s, float grad_scale,
     float sum = 0.0;
     for (int i = 0; i < s - 1; ++i) sum += row_loss[(size_t)i];
     return sum / static_cast<float>(s - 1);
+}
+
+// Soma da cross-entropy dos s-1 tokens previstos, sem backward. Requer
+// forward_device(s) imediatamente antes neste mesmo device/contexto.
+float CudaModelBuffers::eval_loss_device(int s) {
+    if (s < 2) return 0.0f;
+    if (!backward_ready || saved_s != s) {
+        std::cerr << "[eval] ERRO: eval_loss_device exige forward_device(s="
+                  << s << ") antes (saved_s=" << saved_s << ")." << std::endl;
+        std::exit(EXIT_FAILURE);
+    }
+    if (d_row_loss == nullptr || d_logits == nullptr || d_ids == nullptr) {
+        std::cerr << "[eval] ERRO: buffers de ativacao nao alocados."
+                  << std::endl;
+        std::exit(EXIT_FAILURE);
+    }
+    const int blockSize = 256;
+    const int grid = (s + blockSize - 1) / blockSize;
+    xent_eval_kernel<<<grid, blockSize>>>(d_logits, d_ids, d_row_loss, s,
+                                          vocab);
+    CUDA_CHECK(cudaGetLastError());
+    std::vector<float> row_loss((size_t)s);
+    CUDA_CHECK(cudaMemcpy(row_loss.data(), d_row_loss,
+                          (size_t)s * sizeof(float), cudaMemcpyDeviceToHost));
+    float sum = 0.0f;
+    for (int i = 0; i < s - 1; ++i) sum += row_loss[(size_t)i];
+    return sum;
 }
 
 // ============================================================================
@@ -5275,6 +5339,7 @@ int main(int argc, char** argv) {
     long save_every = 0;
     float lr = 1e-3f;
     bool eval_only = false;
+    bool eval_cpu = false;
     bool pesos_explicit = false;
     std::string save_pesos_path;
     std::string init_pesos_path;
@@ -5345,6 +5410,7 @@ int main(int argc, char** argv) {
         else if (a == "--retomar") retomar = true;
         else if (a == "--gates-only") gates_only = true;
         else if (a == "--eval-only" || a == "--avaliar") eval_only = true;
+        else if (a == "--eval-cpu") eval_cpu = true;
     }
 
     if (dim <= 0 || layers <= 0 || ff <= 0 || max_seq <= 0 || heads <= 0) {
@@ -5507,23 +5573,137 @@ int main(int argc, char** argv) {
         auto hold = load_data(holdout, tk, cfg.max_seq);
         std::cout << "Sequências de holdout: " << hold.size() << "\n";
 
-        float total_loss = 0.0;
-        long total_tok = 0;
-        float total_seq_loss = 0.0;
-        long nseq = 0;
-        for (const auto& seq : hold) {
-            long n = 0;
-            float s = model.eval_loss(seq, n);
-            if (n <= 0) continue;
-            total_loss += s;
-            total_tok += n;
-            total_seq_loss += s / (float)n;  // media por token da sequencia
-            nseq++;
+        // Avaliacao em GPU por padrao: usa todas as GPUs visiveis (ate 2).
+        // --eval-cpu forca o fallback CPU/Eigen para comparacao.
+        bool usar_gpu = false;
+        int n_gpu_eval = 0;
+#ifdef __CUDACC__
+        if (!eval_cpu) {
+            int count = 0;
+            cudaError_t err = cudaGetDeviceCount(&count);
+            if (err != cudaSuccess) {
+                cudaGetLastError();  // limpa o erro
+                count = 0;
+            }
+            if (count > 2) count = 2;
+            if (count > 0) {
+                n_gpu_eval = count;
+                usar_gpu = true;
+            } else {
+                std::cerr << "AVISO: nenhuma GPU visivel; usando CPU.\n";
+            }
+        }
+#else
+        if (!eval_cpu) {
+            std::cerr << "AVISO: compilado sem CUDA; usando CPU.\n";
+        }
+#endif
+
+        if (!usar_gpu) {
+            std::cout << "Modo de avaliacao: CPU (GPUs usadas: 0)\n";
+            float total_loss = 0.0;
+            long total_tok = 0;
+            float total_seq_loss = 0.0;
+            long nseq = 0;
+            for (const auto& seq : hold) {
+                long n = 0;
+                float s = model.eval_loss(seq, n);
+                if (n <= 0) continue;
+                total_loss += s;
+                total_tok += n;
+                total_seq_loss += s / (float)n;  // media por token da sequencia
+                nseq++;
+            }
+
+            float mean_loss = total_tok ? total_loss / (float)total_tok : 0.0;
+            float mean_seq_loss = nseq ? total_seq_loss / (float)nseq : 0.0;
+            float ppl = std::exp(mean_loss);
+            std::cout << std::setprecision(6);
+            std::cout << "Eval (somente forward, sem backward):\n"
+                      << "  sequencias = " << nseq << "\n"
+                      << "  tokens avaliados = " << total_tok << "\n"
+                      << "  loss media por token = " << mean_loss << "\n"
+                      << "  perplexidade = exp(loss) = " << ppl << "\n"
+                      << "  loss media por sequencia (agregacao do print de treino) = "
+                      << mean_seq_loss << "\n";
+            return 0;
         }
 
-        float mean_loss = total_tok ? total_loss / (float)total_tok : 0.0;
-        float mean_seq_loss = nseq ? total_seq_loss / (float)nseq : 0.0;
-        float ppl = std::exp(mean_loss);
+#ifdef __CUDACC__
+        std::cout << "Modo de avaliacao: GPU (GPUs usadas: " << n_gpu_eval
+                  << ")\n";
+
+        struct ResultadoEvalGpu {
+            double total_loss = 0.0;
+            long total_tok = 0;
+            double total_seq_loss = 0.0;
+            long nseq = 0;
+            bool ok = true;
+            std::string erro;
+        };
+        std::vector<ResultadoEvalGpu> resultados((size_t)n_gpu_eval);
+        std::vector<std::thread> threads;
+        threads.reserve((size_t)n_gpu_eval);
+        for (int g = 0; g < n_gpu_eval; ++g) {
+            const size_t ini = (hold.size() * (size_t)g) /
+                               (size_t)n_gpu_eval;
+            const size_t fim = (hold.size() * (size_t)(g + 1)) /
+                               (size_t)n_gpu_eval;
+            threads.emplace_back([&, g, ini, fim]() {
+                ResultadoEvalGpu& r = resultados[(size_t)g];
+                try {
+                    CUDA_CHECK(cudaSetDevice(g));
+                    CudaContext ctx(g);
+                    CudaModelBuffers buffers;
+                    buffers.allocate(model);
+                    buffers.upload_weights(model);
+                    for (size_t i = ini; i < fim; ++i) {
+                        const auto& seq = hold[i];
+                        const int s = static_cast<int>(seq.size());
+                        const long n = static_cast<long>(s) - 1;
+                        if (n <= 0) continue;
+                        buffers.allocate_activations(s);
+                        buffers.upload_ids(seq);
+                        buffers.forward_device(s, ctx.handle);
+                        const float sum = buffers.eval_loss_device(s);
+                        r.total_loss += static_cast<double>(sum);
+                        r.total_tok += n;
+                        r.total_seq_loss +=
+                            static_cast<double>(sum) / static_cast<double>(n);
+                        r.nseq++;
+                    }
+                } catch (const std::exception& e) {
+                    r.ok = false;
+                    r.erro = e.what();
+                }
+            });
+        }
+        for (auto& t : threads) t.join();
+        for (int g = 0; g < n_gpu_eval; ++g) {
+            if (!resultados[(size_t)g].ok) {
+                std::cerr << "ERRO: avaliacao na GPU " << g << " falhou: "
+                          << resultados[(size_t)g].erro << std::endl;
+                return 1;
+            }
+        }
+
+        double total_loss = 0.0;
+        long total_tok = 0;
+        double total_seq_loss = 0.0;
+        long nseq = 0;
+        for (const auto& r : resultados) {
+            total_loss += r.total_loss;
+            total_tok += r.total_tok;
+            total_seq_loss += r.total_seq_loss;
+            nseq += r.nseq;
+        }
+        const float mean_loss = total_tok
+            ? static_cast<float>(total_loss / static_cast<double>(total_tok))
+            : 0.0f;
+        const float mean_seq_loss = nseq
+            ? static_cast<float>(total_seq_loss / static_cast<double>(nseq))
+            : 0.0f;
+        const float ppl = std::exp(mean_loss);
         std::cout << std::setprecision(6);
         std::cout << "Eval (somente forward, sem backward):\n"
                   << "  sequencias = " << nseq << "\n"
@@ -5533,6 +5713,7 @@ int main(int argc, char** argv) {
                   << "  loss media por sequencia (agregacao do print de treino) = "
                   << mean_seq_loss << "\n";
         return 0;
+#endif
     }
 
     // ------------------------------------------------------------------
