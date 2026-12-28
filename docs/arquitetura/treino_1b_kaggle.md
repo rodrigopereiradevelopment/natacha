@@ -1,5 +1,12 @@
 # Treino 1B no Kaggle (CUDA) — corpus, chunks, checkpoints e retomada
 
+> **Documento histórico (Dezembro/2026):** descreve o fluxo antigo com
+> `main_train_cuda`, BPE v2 e `gigaverbo_1b_limpo_final.txt` (chunks via
+> `--init-pesos`/`--max-load-tokens`). O fluxo atual da Fase 7 é o trainer v2
+> com BPE 16k, shards uint16, `--gpus 1|2`, retomada por `estado.json` e
+> marcos 270M–400M no Hugging Face — ver
+> [`pretreino_16k_shards.md`](pretreino_16k_shards.md) e `docs/STATUS.md`.
+
 Este documento cobre o fluxo de pré-treino do corpus limpo de ~1B de palavras
 em uma sessão Kaggle com GPU Tesla T4. Ele assume o binário
 `main_train_cuda` compilado com `nvcc` e o corpus

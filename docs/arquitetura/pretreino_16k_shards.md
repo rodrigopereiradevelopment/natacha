@@ -166,6 +166,39 @@ O teste comparativo reproduzível (1 GPU vs 2 GPUs e retomada 2→1 GPU) está e
 `scripts/treino/test_dp_1v2.sh`, que usa `scripts/treino/comparar_natc.py` para
 conferir os pesos tensor a tensor dentro da tolerância float32.
 
+### Ganho de velocidade medido — qualidade não validada (Dezembro/2026)
+
+Configuração exata do experimento: `--gpus 2`, `--batch 8` global (4 sequências
+por GPU), `--dim 512 --layers 8 --ff 2048 --max-seq 512 --heads 1 --lr 3e-4
+--seed 42`, sem alteração dos gates P2–P9.
+
+Tempos medidos (relógio, por bloco de 10M tokens):
+
+| Bloco | Modo | Tempo |
+|---|---|---|
+| 240M → 250M | 1 GPU | ~36 min (2.128 s, linha `Epoch 1 ... 2128s`) |
+| 250M → 260M | 1 GPU | ~36 min |
+| 260M → 270M | 2 GPUs (`--gpus 2`) | menos de 20 min |
+| 270M → 280M | 2 GPUs | 19 min |
+
+Ganho de velocidade medido: **~1,8x**, batendo com o teste isolado
+(1,75x–1,85x). **Qualidade não validada** até registrar o loss de 270M–280M e o
+holdout de 270M/280M com `--eval-only`.
+
+Custo de partida: o primeiro bloco com 2 GPUs levou ~40–43 min adicionais,
+incluindo compilação `nvcc`, gates P2–P9, download do checkpoint e
+carregamento dos pesos. Esse custo entra no tempo de sessão, mas não se repete a
+cada bloco.
+
+**Projeção (não é medição):** com 19 min por 10M, os 120M restantes até 400M dão
+~4h de relógio, sem contar partidas e eventuais quedas. A cota do Kaggle é de
+30h por semana.
+
+Qualidade (ainda pendente): os valores de `loss` do bloco 270M–280M precisam
+ser registrados e o holdout de 270M e 280M precisa ser medido com `--eval-only`
+para provar que o ganho de velocidade não piorou o modelo. Sem isso, o registro
+mostra velocidade, não qualidade.
+
 ## Kaggle
 
 `scripts/treino/kaggle_piloto_250m.sh`:
@@ -190,4 +223,10 @@ Os shards (2,9 GB) vão como Kaggle Dataset. `OUT_DIR` fica em
 `/kaggle/working/natacha_ckpts`; `STATE` (default `$OUT_DIR/estado.json`) é
 passado explicitamente via `--state`. Se a sessão cair, rodar de novo retoma
 pelo estado (`RETOMAR=1`, default), inclusive trocando `GPUS=1`/`GPUS=2` com o
-checkpoint oficial de 260M (`ckpt_tok000260001328.bin`).
+checkpoint oficial de 260M (`ckpt_tok000260001328.bin` + `estado.json`). Para
+seguir do marco de 260M até 400M, usar `MAX_TOKENS=400000000`.
+
+Estado atual (Dezembro/2026): piloto em andamento, retomado do checkpoint
+oficial de 260M rumo a 400M, em `GPUS=2`, com marcos de 270M–400M no Hugging
+Face. A qualidade de geração ainda não foi avaliada (loss de 270M–280M e holdout
+de 270M/280M com `--eval-only` pendentes).

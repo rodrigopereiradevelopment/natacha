@@ -8,9 +8,11 @@ Os diagramas podem ser visualizados diretamente no GitHub, no VS Code (extensão
 
 
 > **Escopo (Dezembro/2026):** os diagramas de classes deste documento descrevem
-> o núcleo neural da Fase 4 (RNN/LSTM). O pipeline atual — Fase 6, com
-> Transformer, NATC v1 e chat de terminal — está registrado em
-> `docs/STATUS.md` e `docs/arquitetura/experimentos.md`.
+> o núcleo neural da Fase 4 (RNN/LSTM). O estado atual — Fase 6 concluída como
+> pipeline (Transformer, NATC v1 e chat de terminal) e Fase 7 em andamento
+> (pré-treino 16k em CUDA/Kaggle, shards uint16 e data parallel 2 GPUs) — está
+> registrado em `docs/STATUS.md`, `docs/arquitetura/experimentos.md` e
+> `docs/arquitetura/pretreino_16k_shards.md`.
 
 
 ## 1. Diagrama de Classes (Núcleo Neural)

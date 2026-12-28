@@ -15,6 +15,8 @@ natacha/
 ├── src/rnn/                # LSTM/RNN
 ├── src/attention/          # Attention, MHA, LayerNorm, FeedForward, Block
 ├── src/attention_eigen/    # Atenção 2D em Eigen
+├── src/treino/             # Trainer v2 CUDA (main_train_cuda_v2.cu)
+├── scripts/treino/         # pretokenizar.py, Kaggle, marcos HF, DP test
 ├── tests/                  # Testes unitários
 ├── docs/                   # Documentação canônica
 ├── chat_cli.cpp            # Chat de terminal (NATC v1 + BPE v2)
@@ -71,10 +73,23 @@ g++ -std=c++17 -O2 -x c++ -I./src/embeddings -I./src/attention_eigen \
 # 3. retomar de onde parou
 /tmp/trainer_v2 --pretok dados/pretok_16k ... --save-dir ckpts --retomar
 
-# 4. marcos no Hugging Face (25M/50M) e piloto no Kaggle
+# 4. gates P2-P9 e avaliação holdout na GPU (fallback --eval-cpu)
+/tmp/trainer_v2 --pretok dados/pretok_16k \
+    --vocab dados/embeddings/bpe_16k/vocab_16k.json \
+    --dim 512 --layers 8 --ff 2048 --max-seq 512 --heads 1 \
+    --gpus 2 --batch 8 --lr 3e-4 --gates-only
+/tmp/trainer_v2 --eval-only --pesos ckpts/ckpt_tok000270000000.bin \
+    --vocab dados/embeddings/bpe_16k/vocab_16k.json \
+    --holdout dados/corpus_mix/mix_holdout.txt
+
+# 5. marcos no Hugging Face (270M-400M) e piloto/retomada no Kaggle
 python3 scripts/treino/subir_marcos_hf.py --save-dir ckpts \
-    --repo-id usuario/natacha-16k --marcos 25000000,50000000 --loop 600
-bash scripts/treino/kaggle_piloto_250m.sh   # gate P2-P9 antes do piloto
+    --repo-id usuario/natacha-16k \
+    --marcos 270000000,280000000,290000000,300000000,325000000,350000000,375000000,400000000 \
+    --loop 600
+PRETOK_DIR=/kaggle/input/natacha-pretok-16k GPUS=2 MAX_TOKENS=400000000 \
+    HF_REPO=usuario/natacha-16k HF_TOKEN=hf_... \
+    bash scripts/treino/kaggle_piloto_250m.sh   # gate P2-P9 antes de treinar
 ```
 
 ## Estado atual (Dezembro/2026)
@@ -98,13 +113,30 @@ bash scripts/treino/kaggle_piloto_250m.sh   # gate P2-P9 antes do piloto
   `vocab_sha256` e offsets por linha. O trainer valida o sha256 do vocab.
 - O trainer v2 aceita `--pretok/--shards-dir` (loader por shard com shuffle e
   retomada), `--save-dir/--save-every/--keep` (rotação dos 3 últimos de 335 MB),
-  `--retomar/--state/--seed` e `--gates-only`. A retomada é bit-a-bit idêntica
-  ao treino ininterrupto (lote sempre completo).
-- Marcos de 25M/50M vão para o Hugging Face via
-  `scripts/treino/subir_marcos_hf.py`; o piloto de 250M no Kaggle roda por
-  `scripts/treino/kaggle_piloto_250m.sh`, que roda P2–P9 antes de treinar.
-- Treino é sequencial (1 thread) e atinge **83,0 °C** no `Package id 0`
-  (`high = 85,0 °C`). Multi-threading em CPU foi adiado nesta etapa.
+  `--retomar/--state/--seed`, `--gpus 1|2`, `--gates-only` e `--eval-only`
+  (`--eval-cpu` força fallback). A retomada é bit-a-bit idêntica ao treino
+  ininterrupto em 1 GPU (lote sempre completo); 2→1 GPU fica na tolerância
+  float32. O P8 usa piso float32 de `1e-3`; tolerâncias estritas são diagnóstico.
+- `--gpus 2` é data parallel: `--batch` é global (8 no piloto, 4 por GPU;
+  divisível por 2), all-reduce do pool de gradientes via P2P ou host, um
+  `sgd_step` por lote global. `estado.json` grava `gpus`. Teste isolado em
+  `scripts/treino/test_dp_1v2.sh`.
+- Fase 7 **em andamento**: pré-treino 16k retomado do checkpoint oficial de
+  260M (`ckpt_tok000260001328.bin` + `estado.json`) rumo a 400M no Kaggle, com
+  marcos 270M–400M no Hugging Face. Velocidade medida (10M/bloco): 1 GPU ~36 min
+  (240M→250M em 2.128 s; 250M→260M ~36 min); 2 GPUs <20 min em 260M→270M e
+  19 min em 270M→280M (~1,8x; teste isolado 1,75x–1,85x; **qualidade não
+  validada**). Primeiro bloco 2 GPUs tem ~40–43 min de partida; **projeção**
+  de ~4h para os 120M restantes, sem contar partidas/quedas (cota Kaggle
+  30h/semana). Qualidade **pendente**: loss de 270M–280M e holdout 270M/280M
+  com `--eval-only` ainda não registrados; não declarar qualidade alcançada.
+- Marcos de 270M–400M vão para o Hugging Face via
+  `scripts/treino/subir_marcos_hf.py`; o piloto/retomada no Kaggle roda por
+  `scripts/treino/kaggle_piloto_250m.sh` (`GPUS=1|2`, `STATE` explícito, gates
+  P2–P9 antes de treinar e hook de upload em loop + varredura final).
+- Treino em CPU (`main_train_eigen`) é sequencial (1 thread) e atinge
+  **83,0 °C** no `Package id 0` (`high = 85,0 °C`); multi-threading em CPU foi
+  adiado. O treino pesado da Fase 7 usa CUDA float32/cuBLAS na GPU.
 - Checkpoints `.bin` ficam fora do Git em `/home/rodrigo/natacha_artefatos/`
   (ex.: `fase6_encadeamento_smoke/ft_encadeado.bin`,
   `fase6_pretreino_escala/pretreino_gigaverbo_15M.bin`).

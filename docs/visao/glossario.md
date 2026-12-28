@@ -3,8 +3,8 @@ GLOSSÁRIO — PROJETO NATACHA
 Documento de Referência Terminológica
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 2.1 | Data: Novembro/2026
-Documento canônico relacionado: REQUISITOS.md v3.2
+Versão: 2.2 | Data: Dezembro/2026
+Documentos canônicos relacionados: REQUISITOS.md v3.2, ROADMAP.md v3.3
 
 ---
 
@@ -195,6 +195,12 @@ Uma passagem completa por todo o dataset durante o treinamento.
 Batch (Lote)
 Subconjunto do dataset processado em uma iteração de treinamento.
 
+Data Parallel (DP)
+Estratégia de treino em que cada GPU replica o modelo e processa parte do lote global, somando os gradientes por all-reduce antes de um único passo do otimizador. Na Natacha, `--gpus 2` usa batch global 8 (4 sequências por GPU), exige batch divisível por 2 e mediu ganho de velocidade de ~1,8x (qualidade não validada) no bloco 270M→280M (19 min contra ~36 min em 1 GPU). O campo `gpus` em `estado.json` registra o modo usado.
+
+Checkpoint NATC v1
+Ponto de salvamento binário do Transformer (formato NATC v1, `magic 0x4E415443`). Na config de pré-treino 16k (`dim=512`, `layers=8`, `max_seq=512`, `ff=2048`), cada checkpoint tem `335.059.080` bytes (o formato ainda grava em `double`). O `--keep 3` mantém os três últimos em disco e os marcos maiores são enviados ao Hugging Face.
+
 Early Stopping
 Técnica que interrompe o treinamento quando a perda de validação para de melhorar. Previne overfitting.
 
@@ -242,13 +248,13 @@ Attention (Self-Attention)
 Mecanismo que permite ao modelo focar em partes importantes da entrada, ponderando relevância. Operação matricial nativa.
 
 Transformer
-Arquitetura baseada em Self-Attention. Processa tudo em paralelo (diferente de RNN). Base dos LLMs modernos (GPT, BERT, etc.). A Fase 6 da Natacha fechou o pipeline do Transformer com 4 blocos e `dim=256`; a qualidade de geração ainda é escopo da Fase 7.
+Arquitetura baseada em Self-Attention. Processa tudo em paralelo (diferente de RNN). Base dos LLMs modernos (GPT, BERT, etc.). A Fase 6 da Natacha fechou o pipeline do Transformer com 4 blocos, `dim=256`, `vocab=8000` e BPE v2. A Fase 7 prepara o pré-treino 16k com `dim=512`, 8 blocos, `max_seq=512`, `ff=2048`, ~41,9M parâmetros e vocabulário BPE 16k; a qualidade de geração ainda não foi concluída.
 
 LLM (Large Language Model)
 Modelo de linguagem de grande escala. Gera texto, prediz próxima palavra, entende contexto. A Natacha visa escalar até se tornar uma LLM.
 
 SLM (Small Language Model)
-Modelo de linguagem reduzido (10M–50M de parâmetros). Projetado para rodar localmente com baixo consumo de memória. É o alvo atual da Natacha.
+Modelo de linguagem reduzido (10M–50M de parâmetros). Projetado para rodar localmente com baixo consumo de memória. É a Fase 7 da Natacha, em andamento: o pré-treino 16k (~41,9M parâmetros) roda em CUDA/Kaggle, retomado de 260M rumo a 400M, com qualidade de geração ainda pendente.
 
 MoE Hierárquica 8x8
 Arquitetura de Mixture of Experts esparsa com 8 macro-experts e 8 sub-experts por macro (64 experts no total). Permite 7B de parâmetros totais com ~1,5B ativos por token. O roteador primário seleciona o macro-expert e os roteadores secundários selecionam os sub-experts.
@@ -282,7 +288,7 @@ Vocabulário
 Conjunto de todas as palavras conhecidas pelo modelo.
 
 Corpus
-Conjunto de textos usado para treinar o modelo. O corpus de embeddings da Natacha está na versão v39, com 10,7 milhões de tokens e 72.075 palavras. O corpus narrativo usado pela LSTM tem 32.507 tokens e vocabulário local de 1.559 palavras.
+Conjunto de textos usado para treinar o modelo. O corpus de embeddings da Natacha está na versão v39, com 10,7 milhões de tokens e 72.075 palavras. O corpus narrativo usado pela LSTM tem 32.507 tokens e vocabulário local de 1.559 palavras. O corpus mix do pré-treino 16k tem ~1,5B tokens (3.964.434 linhas, 846.377.277 palavras; Carolina 55% + Madras1 45%) e o holdout congelado tem 1.370 linhas/282.350 palavras.
 
 Token
 Unidade básica de texto processada pelo modelo. Pode ser palavra, subpalavra ou caractere.
@@ -291,7 +297,13 @@ Tokenização
 Processo de dividir texto em tokens.
 
 Tokenizer
-Algoritmo que realiza a tokenização. A Natacha usa um tokenizer próprio.
+Algoritmo que realiza a tokenização. A Natacha usa um tokenizer ICU próprio e, no Transformer, BPE: BPE v2 (8000 tokens) na Fase 6 e BPE 16k (16.000 tokens) no pré-treino da Fase 7.
+
+BPE 16k
+Tokenizador Byte Pair Encoding do pré-treino da Fase 7, com 16.000 tokens e especiais `<|unk|>=0`, `<|bos|>=1`, `<|eos|>=2`, `<|pad|>=3`, `<|user|>=4`, `<|assistant|>=5`; marcador `▁` como sufixo de fim de palavra. Treinado em amostra de 399,8 MB (Carolina 55% + Madras1 45%), com paridade C++ ↔ SentencePiece de 99,998%. O chat aceita essa convenção via `--vocab vocab_16k.json`.
+
+Shards uint16
+Arquivos binários com tokens em `uint16` (mais um `.idx` com offsets por linha) que substituem a leitura do corpus texto no pré-treino. O mix de ~1,5B tokens virou 23 shards em `dados/pretok_16k` (2,9 GB; 1.507.557.666 tokens, 4.139.239 linhas), com manifesto e `vocab_sha256` validado pelo trainer.
 
 ---
 
@@ -389,7 +401,7 @@ nlohmann/json
 Biblioteca C++ para manipulação de JSON. Usada pela Natacha para persistir memória de longo prazo (embeddings, pesos).
 
 CUDA
-Plataforma NVIDIA para cálculos paralelos na GPU. A Natacha "sonha com GPUs mais rápidas".
+Plataforma NVIDIA para cálculos paralelos na GPU. Está em uso no pré-treino 16k da Fase 7 (`src/treino/main_train_cuda_v2.cu`, float32/cuBLAS), com gates P2–P9 (`--gates-only`), avaliação holdout na GPU (`--eval-only`, fallback `--eval-cpu`) e data parallel em 1 ou 2 GPUs (`--gpus 1|2`). O paralelismo multi-thread em CPU segue adiado pelo teto térmico de 83,0 °C.
 
 llama.cpp
 Implementação em C++ de LLMs. Referenciado pela Natacha como "motor de luz no Sótão Quântico".
@@ -487,17 +499,20 @@ Avatar Interface e Voz
 Backpropagation Core Neural — Treinamento
 Batch Core Neural — Treinamento
 Bias Core Neural — Fundamentos
+BPE 16k Embeddings e Linguagem
 BPTT (Backpropagation Through Time) Core Neural — Treinamento
 C++ C++ e Engenharia
 C++20 C++ e Engenharia
 Casa (Virtual) Persona e Domínio
 Caso de Uso (UC) Framework de Requisitos
+Checkpoint NATC v1 Core Neural — Treinamento
 Circuito Quântico Sótão Quântico
 CMake C++ e Engenharia
 Corredor Arquitetura e Infraestrutura
 Corpus Embeddings e Linguagem
 Cross-Entropy Core Neural — Treinamento
 CUDA C++ e Engenharia
+Data Parallel (DP) Core Neural — Treinamento
 Decoerência Sótão Quântico
 Deep Learning Core Neural — Arquiteturas
 Dropout Core Neural — Treinamento
@@ -574,6 +589,7 @@ Scheduler P0 Arquitetura e Infraestrutura
 Segmentation Fault C++ e Engenharia
 Self-Attention Core Neural — Arquiteturas
 Sentinel Ecossistema
+Shards uint16 Embeddings e Linguagem
 shared_ptr C++ e Engenharia
 Sigmoid Core Neural — Fundamentos
 Similaridade por Cosseno Embeddings e Linguagem

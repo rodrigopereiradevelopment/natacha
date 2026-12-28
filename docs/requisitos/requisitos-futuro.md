@@ -6,7 +6,7 @@ Documento isolado para requisitos de longo prazo, experimentais ou fora do escop
 
 ## Fase 7 — Núcleo (SLM 10M–50M parâmetros)
 
-**Status:** Longo Prazo / Escopo Futuro
+**Status:** Em andamento (Dezembro/2026) — pré-treino 16k (~41,9M parâmetros) em CUDA/Kaggle, retomado de 260M rumo a 400M; a qualidade de geração ainda não foi concluída. Os requisitos abaixo permanecem como referência, incluindo a Janela Rede de longo prazo.
 
 Objetivo: treinar o núcleo proprietário da Natacha, seu "alma e voz", com 10M a 50M parâmetros.
 
@@ -44,7 +44,7 @@ Protótipo funcional com 4 experts, núcleo preservado como semente.
 
 ## Fase 8+ — Escalonamento Progressivo (Sparse Upcycling)
 
-**Status:** Longo Prazo / Visão Futura
+**Status:** Longo Prazo / Visão Futura (CUDA e data parallel em 1 ou 2 GPUs já foram antecipados e estão em uso no pré-treino 16k da Fase 7; o upcycling/MoE segue futuro)
 
 Objetivo: crescer a arquitetura MoE hierárquica em escadas, sempre usando o Núcleo como semente.
 

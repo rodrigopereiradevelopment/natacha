@@ -173,6 +173,64 @@ O encode também não converte para minúsculas nem remove acentos; a normaliza�
 - O encode C++ reproduziu o SentencePiece no holdout (314/315 linhas com IDs
   idênticos; 3916/3917 palavras).
 
+## BPE 16k (pré-treino da Fase 7)
+
+O pré-treino 16k usa um vocabulário BPE próprio, separado do BPE v2 da Fase 6.
+A implementação de referência está em `src/embeddings/main_train_eigen.cpp`
+(`BPETokenizer`) e é espelhada no `chat_cli.cpp`; o trainer CUDA v2 consome os
+ids já pretokenizados nos shards.
+
+### Artefatos
+
+| Arquivo | Conteúdo |
+|---|---|
+| `dados/embeddings/bpe_16k/vocab_16k.json` | 16.000 tokens no formato `{token: id}` |
+| `dados/embeddings/bpe_16k/bpe_16k.model` | modelo SentencePiece de origem |
+| `dados/embeddings/bpe_16k/vocab.json` | aliases do vocabulário no mesmo formato |
+| `dados/embeddings/bpe_16k/bpe_16k.vocab` | vocabulário textual |
+| `dados/embeddings/bpe_16k/merges.txt` | lista de peças |
+| `dados/embeddings/bpe_16k/vocab.meta.json` | metadados de treino (corpus, hash, data) |
+| `dados/embeddings/bpe_16k/sha256.txt` | hashes dos artefatos |
+
+A amostra de treino `amostra_tokenizer_16k.txt` (399,8 MB; Carolina 55% +
+Madras1 real 45%) fica fora do Git. `vocab_16k.json` e os demais artefatos do
+diretório são versionados.
+
+### Tokens especiais
+
+- `<|unk|> = 0`
+- `<|bos|> = 1`
+- `<|eos|> = 2`
+- `<|pad|> = 3`
+- `<|user|> = 4`
+- `<|assistant|> = 5`
+
+O `chat_cli` aceita tanto essa convenção quanto a do BPE v2
+(`<unk>/<s>/</s>/<pad>`). O `--vocab` padrão do chat continua sendo o BPE v2;
+para usar um checkpoint 16k, aponte `--vocab` para
+`dados/embeddings/bpe_16k/vocab_16k.json`.
+
+### Uso no pré-treino e integridade
+
+- Os shards uint16 de `dados/pretok_16k` são gerados por
+  `scripts/treino/pretokenizar.py` com `--vocab vocab_16k.json --model
+  bpe_16k.model`; `shards_manifest.json` grava `vocab_sha256`.
+- O trainer v2 valida `sha256(vocab_16k.json)` contra o manifesto e aborta se o
+  vocabulário mudou.
+- `max_id=15999` é o emoji 🥉 (não é `<|pad|>`); nenhum id especial vaza para o
+  treino.
+- O marcador `▁` é sufixo de fim de palavra (`o▁`, `de▁`), como no BPE v2.
+
+### Normalização NFKC e paridade
+
+- `src/embeddings/nfkc.hpp` reproduz o `nmt_nfkc` do SentencePiece:
+  `nfkc_tabela.hpp` é gerado por `scripts/dados/gerar_nfkc_header.py`,
+  complementado por `nfkc_overrides.json` (46 exceções) e
+  `nfkc_comp_excl.json` (261 composições não aplicadas).
+- Paridade medida em `scripts/treino/validar_bpe_cpp.py`: **99,998%**
+  (631.048/631.059 linhas idênticas), com 11 divergências restantes em texto
+  hebraico/árabe.
+
 ## Integração com Word2Vec v38
 
 O treinamento original foi realizado em Python com Gensim 4.4.0.

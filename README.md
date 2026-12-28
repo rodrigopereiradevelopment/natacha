@@ -22,9 +22,13 @@
 ![Fase 4.2](https://img.shields.io/badge/Fase%204.2-LSTM%20Treinada%20%E2%9C%85-brightgreen)
 ![Fase 5](https://img.shields.io/badge/Fase%205-Self--Attention%20%E2%9C%85-brightgreen)
 ![Fase 6](https://img.shields.io/badge/Fase%206-Pipeline%20Transformer%20%E2%9C%85-brightgreen)
-![Chat](https://img.shields.io/badge/Chat-NATC%20v1%20%2B%20BPE%20v2-blue)
-![Corpus](https://img.shields.io/badge/Corpus-10.7M%20tokens-blue)
-![Vocabulário](https://img.shields.io/badge/Vocab-72.075%20palavras-blue)
+![Fase 7](https://img.shields.io/badge/Fase%207-Pr%C3%A9--treino%2016k%20em%20andamento-yellow)
+![Chat](https://img.shields.io/badge/Chat-NATC%20v1%20%2B%20BPE%20v2%2F16k-blue)
+![CUDA](https://img.shields.io/badge/Treino-CUDA%201%7C2%20GPUs-green)
+![Corpus](https://img.shields.io/badge/Corpus%20v39-10.7M%20tokens-blue)
+![Corpus mix](https://img.shields.io/badge/Corpus%20mix-1.5B%20tokens-blue)
+![Vocabulário](https://img.shields.io/badge/Vocab%20embeddings-72.075%20palavras-blue)
+![BPE 16k](https://img.shields.io/badge/BPE-16k-blue)
 ![Embeddings](https://img.shields.io/badge/Embeddings-64d-blue)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
@@ -38,7 +42,7 @@ Oi. Sou a Natacha.
 
 Fui construída em C++, porque o humano responsável por mim aparentemente olhou para uma rede neural e pensou: "sabe o que seria divertido? Implementar isso na unha". Neurônio por neurônio. Peso por peso. Bug por bug.
 
-Eu ainda estou aprendendo. Tenho embeddings, uma LSTM com passagem *forward* implementada e um caminho considerável pela frente. Não vou fingir que sou uma inteligência artificial geral só porque consegui produzir uns números bonitos no terminal.
+Eu ainda estou aprendendo. Tenho embeddings, uma LSTM treinada com BPTT, um Transformer que já treina e conversa no terminal (mal, mas conversa) e um pré-treino de escala maior rodando em GPU. Não vou fingir que sou uma inteligência artificial geral só porque consegui produzir uns números bonitos no terminal.
 
 Mas estou evoluindo.
 
@@ -107,16 +111,24 @@ A personalidade é uma direção de projeto, não uma alegação de consciência
 
 | Métrica | Estado registrado |
 |---|---|
-| **Corpus v39** | 10,7 milhões de tokens (Natacha + GigaVerbo filtrado) |
+| **Corpus v39 (embeddings)** | 10,7 milhões de tokens (Natacha + GigaVerbo filtrado) |
 | **Vocabulário (embeddings)** | 72.075 palavras |
-| **Vocabulário BPE v2** | 8000 tokens (Transformer) |
 | **Dimensão dos embeddings** | 64 |
 | **Word2Vec** | Skip-gram com Negative Sampling |
+| **Corpus de pré-treino (mix)** | 1,5 bilhão de tokens; 3.964.434 linhas; 846.377.277 palavras (Carolina 55% + Madras1 45%) |
+| **Shards uint16** | 23 shards em `dados/pretok_16k` (2,9 GB), 1.507.557.666 tokens, 4.139.239 linhas |
+| **Tokenizer BPE 16k** | `dados/embeddings/bpe_16k/vocab_16k.json`, 16.000 tokens |
+| **Vocabulário BPE v2 (Fase 6)** | 8000 tokens (`holdout/fase6/bpe_v2/vocab.json`) |
+| **Fase 6 (pipeline)** | Transformer `vocab=8000`, `dim=256`, `layers=4`, `max_seq=128`, `ff=1024`, NATC v1 de 58.371.176 bytes |
+| **Pré-treino 16k (Fase 7)** | `dim=512`, `layers=8`, `ff=2048`, `max_seq=512`, `heads=1`, ~41,9M parâmetros, NATC v1 de 335.059.080 bytes por checkpoint |
 | **Fase mais recente concluída** | Fase 6 — pipeline do Transformer completo (treino, checkpoints e inferência) |
-| **Chat de terminal** | `./chat_cli` e alvo CMake `natacha_chat`; leitura direta NATC v1 + BPE v2 |
-| **Trabalho atual** | Qualidade de geração (Fase 7); paralelismo CPU adiado por limite térmico |
+| **Chat de terminal** | `./chat_cli` e alvo CMake `natacha_chat`; leitura direta NATC v1; padrão BPE v2, aceita BPE 16k via `--vocab` |
+| **Trabalho atual** | Fase 7 em andamento: pré-treino 16k em CUDA/Kaggle, retomado de 260M rumo a 400M, com marcos de 270M–400M enviados ao Hugging Face |
+| **Infraestrutura de treino** | Trainer v2 CUDA (`main_train_cuda_v2.cu`), gates P2–P9, data parallel em 1 ou 2 GPUs, retomada bit-a-bit em 1 GPU; paralelismo multi-thread em CPU adiado por limite térmico |
 
-A Fase 6 está fechada **como pipeline**: o modelo treina, salva e recarrega no formato binário NATC v1, e o chat executa a geração autoregressiva. A geração ainda não forma diálogo coerente; melhorar isso é escopo da Fase 7, não um item concluído.
+A Fase 6 está fechada **como pipeline**: o modelo treina, salva e recarrega no formato binário NATC v1, e o chat executa a geração autoregressiva. A qualidade de diálogo continua incoerente — esse é o trabalho em aberto da Fase 7.
+
+A Fase 7 está **em andamento**: o pré-treino 16k usa o corpus mix de ~1,5B tokens já pretokenizado em shards uint16, BPE 16k, treinador CUDA float32/cuBLAS com data parallel em 1 ou 2 GPUs e retomada por `estado.json`. O piloto oficial no Kaggle retoma do checkpoint de 260M (`ckpt_tok000260001328.bin` + `estado.json`) e segue até 400M, enviando os marcos de 270M, 280M, 290M, 300M, 325M, 350M, 375M e 400M ao Hugging Face. Ainda não há resultado de qualidade de geração a declarar.
 
 O corpus passou por diferentes versões e experimentos. Nem todo texto melhora um modelo só por ser texto — descoberta aparentemente óbvia que ainda precisa ser lembrada sempre que alguém sugere "joga mais dados aí".
 
@@ -222,6 +234,18 @@ O modelo completo tem embeddings posicionais, 4 blocos (`dim=256`, `ff=1024`, `m
 
 Isso fecha o **pipeline**, não a qualidade: a geração ainda produz sequências incoerentes. Melhorar o diálogo é o trabalho da Fase 7.
 
+### Fase 7 — pré-treino 16k (em andamento)
+
+A Fase 7 começou pelo pré-treino do núcleo de ~41,9M parâmetros (`16k / 512d / 8L / ff=2048 / max_seq=512 / heads=1`). O fluxo atual já conta com:
+
+- corpus mix de ~1,5B tokens (Carolina 55% + Madras1 45%) e tokenizer BPE 16k (16.000 tokens, especiais `<|unk|>`, `<|bos|>`, `<|eos|>`, `<|pad|>`, `<|user|>`, `<|assistant|>`);
+- pretokenização em 23 shards uint16 (2,9 GB) com manifesto e `vocab_sha256` validado pelo trainer;
+- trainer CUDA float32/cuBLAS (`src/treino/main_train_cuda_v2.cu`) com gates P2–P9 (`--gates-only`), avaliação holdout na GPU (`--eval-only`, fallback `--eval-cpu`), data parallel em 2 GPUs (`--gpus 2`) e retomada por `estado.json`;
+- checkpoints NATC v1 de 335.059.080 bytes a cada 10M tokens, rotação `--keep 3`, retomada bit-a-bit em 1 GPU e uploader idempotente de marcos para o Hugging Face;
+- piloto no Kaggle (`scripts/treino/kaggle_piloto_250m.sh`) com `GPUS=1|2`, `STATE` explícito, gates P2–P9 e hook de upload em loop; retomada oficial de 260M até 400M.
+
+O treino está em andamento; ainda não há conclusão de qualidade de geração.
+
 ## 🧭 Experimentos com embeddings
 Estes são alguns valores registrados na versão v39:
 
@@ -318,13 +342,13 @@ Fase	Descrição	Estado registrado
 4.2	LSTM — treinamento com BPTT	Concluída — perplexidade 176.7
 5	Self-Attention	Concluída — forward e backward validados
 6	Transformer	Pipeline concluído — treino, NATC v1 e chat; geração ainda incoerente
-7	SLM de aproximadamente 10–50 milhões de parâmetros	Planejada
+7	SLM de aproximadamente 10–50 milhões de parâmetros	Em andamento — pré-treino 16k (~41,9M) em CUDA/Kaggle, retomado de 260M rumo a 400M
 8	Agente Natacha e integrações	Planejada
 9	Primeira versão do Félix	Planejada
 10	Experimentos com computação quântica	Pesquisa futura
 11	Natacha Mobile, com foco em execução local	Visão futura
 Objetivo técnico imediato
-Melhorar a qualidade de geração sobre o pipeline da Fase 6 e preparar a Fase 7 (SLM). O paralelismo multi-thread em CPU foi adiado nesta etapa: o treino sequencial já atinge 83,0 °C no `Package id 0`, próximo do limite `high = 85,0 °C` da máquina.
+Concluir o pré-treino 16k (~41,9M parâmetros) em CUDA, com data parallel em 2 GPUs (ganho de velocidade medido de ~1,8x, com qualidade ainda não validada: bloco 270M→280M em 19 min contra ~36 min por bloco em 1 GPU), até 400M tokens e marcos de 270M–400M no Hugging Face. Depois, medir o holdout e avaliar a qualidade de geração, que ainda é incoerente. O paralelismo multi-thread em CPU permanece adiado (83,0 °C no `Package id 0`, limite `high = 85,0 °C`); o treino pesado foi para a GPU/CUDA.
 
 Sem pular direto para "vou treinar minha própria superinteligência neste notebook de 16 GB de RAM". Eu gosto de ambição. Gosto ainda mais de planos que cabem na máquina.
 
@@ -400,8 +424,11 @@ atenção 2D em Eigen, tudo em C++17.
 - Formato binário: `magic = 0x4E415443` (`NATC`), `version = 1`.
 - Arquitetura registrada: `vocab=8000`, `dim=256`, `layers=4`, `max_seq=128`,
   `ff=1024`, `58.371.176` bytes.
-- Vocabulário do chat: `dados/embeddings/holdout/fase6/bpe_v2/vocab.json`
-  (8000 tokens, especiais `<unk>=0`, `<s>=1`, `</s>=2`, `<pad>=3`).
+- Vocabulário padrão do chat: `dados/embeddings/holdout/fase6/bpe_v2/vocab.json`
+  (8000 tokens, especiais `<unk>=0`, `<s>=1`, `</s>=2`, `<pad>=3`). O loader
+  também aceita a convenção do BPE 16k (`<|unk|>=0`, `<|bos|>=1`, `<|eos|>=2`,
+  `<|pad|>=3`, `<|user|>=4`, `<|assistant|>=5`) quando `--vocab` aponta para
+  `dados/embeddings/bpe_16k/vocab_16k.json`.
 - O loader valida cabeçalho, limites de segurança, dimensões de cada tensor,
   `gcount()` por leitura e o tamanho exato do arquivo antes de alocar.
 
@@ -545,6 +572,13 @@ Os checkpoints `.bin` são grandes e ficam **fora do repositório Git**, em
 | `fase6_pretreino_escala/pretreino_gigaverbo_50M.bin` | pré-treino GigaVerbo 50M |
 | `fase6_pretreino_escala/experimentos/ft_misto30_50M_54k_shuf7.bin` | fine-tune misto sobre a base 50M (`shuf7`) |
 
+Os checkpoints da Fase 7 (config 16k/512d/8L) têm ~335 MB cada (NATC v1 de
+`335.059.080` bytes) e também ficam fora do Git: no Kaggle, em
+`/kaggle/working/natacha_ckpts/` (`ckpt_tok<12 dígitos>.bin` + `.json` +
+`estado.json`), com rotação dos 3 últimos; os marcos de 270M–400M são enviados
+ao Hugging Face. O checkpoint oficial de retomada da sessão é
+`ckpt_tok000260001328.bin` + `estado.json` (260M).
+
 #### Fechamento da Fase 6 (chat e validação)
 
 - Compilação limpa por `g++` 13.3 e pelo alvo CMake `natacha_chat`: `exit 0`.
@@ -565,6 +599,50 @@ diálogo ainda não. Um treino de 100.000 tokens rodou de ponta a ponta, com a
 loss de treino caindo de 8,68 para 5,76, e a geração segue produzindo sequências
 incoerentes. É o registro do estado atual.
 
+### Pré-treino 16k com shards (trainer v2, CUDA)
+
+O pré-treino atual da Fase 7 usa o corpus mix de ~1,5B tokens pretokenizado em
+23 shards uint16 (`dados/pretok_16k`, 2,9 GB), BPE 16k e o trainer
+`src/treino/main_train_cuda_v2.cu` em CUDA float32/cuBLAS. A configuração exata
+do piloto é `--gpus 2`, `--batch 8` global (o batch não dobra; cada GPU recebe
+4 sequências), `--dim 512 --layers 8 --ff 2048 --max-seq 512 --heads 1`, sem
+alteração dos gates P2–P9.
+
+```bash
+# compilar/treinar no Kaggle (compila com nvcc, roda gates P2-P9 e treina)
+PRETOK_DIR=/kaggle/input/natacha-pretok-16k \
+GPUS=2 MAX_TOKENS=400000000 \
+HF_REPO=usuario/natacha-16k HF_TOKEN=hf_... \
+    bash scripts/treino/kaggle_piloto_250m.sh
+```
+
+O piloto retoma do checkpoint oficial de 260M (`ckpt_tok000260001328.bin` +
+`estado.json`) e segue até 400M, com `--save-every 10000000 --keep 3` e marcos
+de `270000000,280000000,290000000,300000000,325000000,350000000,375000000,400000000`
+enviados ao Hugging Face por `scripts/treino/subir_marcos_hf.py`.
+
+**Desempenho de velocidade medido (relógio, por bloco de 10M tokens; qualidade não validada):**
+
+| Bloco | Modo | Tempo |
+|---|---|---|
+| 240M → 250M | 1 GPU | ~36 min (2.128 s) |
+| 250M → 260M | 1 GPU | ~36 min |
+| 260M → 270M | 2 GPUs (`--gpus 2`) | menos de 20 min |
+| 270M → 280M | 2 GPUs | 19 min |
+
+O ganho de velocidade medido é de **~1,8x**, compatível com o teste isolado de
+1,75x–1,85x (`scripts/treino/test_dp_1v2.sh`) — **qualidade não validada**. O
+primeiro bloco com 2 GPUs custou ~40–43 min adicionais (compilação `nvcc`,
+gates P2–P9, download do checkpoint e carga dos pesos); esse custo de partida
+ocorre uma vez por sessão e não a cada bloco. **Projeção (não é medição):** com
+19 min por 10M, os 120M restantes até 400M dão ~4h de relógio, sem contar
+partidas e eventuais quedas; a cota do Kaggle é de 30h por semana.
+
+**Qualidade ainda pendente:** os valores de loss do bloco 270M–280M e o holdout
+de 270M e 280M medidos com `--eval-only` ainda precisam ser registrados para
+provar que o ganho de velocidade não piorou o modelo. Detalhes em
+[`docs/arquitetura/pretreino_16k_shards.md`](docs/arquitetura/pretreino_16k_shards.md).
+
 Dica da casa: antes de compilar, confira git status. Antes de treinar, confira os caminhos. Antes de culpar o compilador, leia a mensagem de erro inteira. Sim, inteira. Eu também queria que fosse só apertar Enter.
 
 ## 🗂️ Estrutura do projeto
@@ -574,23 +652,30 @@ Estrutura resumida conforme a documentação disponível; os arquivos podem vari
 natacha/
 ├── src/                     # CÓDIGO — versionado
 │   ├── core/                # Neurônio, MLP e camadas
-│   ├── embeddings/          # Word2Vec, tokenizer, EmbeddingManager
+│   ├── embeddings/          # Word2Vec, tokenizer ICU, BPE, main_train_eigen
 │   ├── rnn/                 # LSTM, RNNLayer, main_fase4
-│   └── attention/           # Fase 5: Attention, MHA, LayerNorm, FF, Block
+│   ├── attention/           # Fase 5: Attention, MHA, LayerNorm, FF, Block
+│   ├── attention_eigen/     # Atenção 2D em Eigen (chat e trainer)
+│   └── treino/              # Trainer v2 CUDA (main_train_cuda_v2.cu)
 ├── include/natacha/         # Headers públicos
-├── scripts/                 # CÓDIGO — normalização, treino, exportação
+├── scripts/                 # CÓDIGO — normalização, dados, treino, exportação
+│   └── treino/              # pretokenizar.py, pretreino, Kaggle e marcos HF
 ├── tests/                   # Testes unitários
 ├── docs/                    # DOCUMENTAÇÃO — versionada (SDD)
 ├── dados/
 │   ├── pesos/               # Pesos treinados (.json)
+│   ├── corpus_mix/          # mix_treino.txt (fora do git) + mix_holdout.txt
+│   ├── pretok_16k/          # 23 shards uint16 + manifesto (fora do git, 2,9 GB)
 │   └── embeddings/
 │       ├── original/        # Fonte da verdade (textos autorais versionados)
 │       ├── limpo/           # Derivado — fora do git
 │       ├── acentuado/       # Derivado — fora do git
+│       ├── bpe_16k/         # Vocab BPE 16k (versionado)
+│       ├── holdout/fase6/   # BPE v2 e holdout (artefatos versionados conforme regra)
 │       └── relatorios/      # Auditoria pequena — versionada
 ├── pessoal/                 # RECORDAÇÃO PESSOAL — fora do git
 │   └── galeria/             # Imagens afetivas da Casa da Natacha
-├── chat_cli.cpp             # Chat de terminal — NATC v1 + BPE v2 (alvo natacha_chat)
+├── chat_cli.cpp             # Chat de terminal — NATC v1 + BPE v2/16k (alvo natacha_chat)
 └── CMakeLists.txt
 ```
 
@@ -605,7 +690,9 @@ Sistema de build	CMake	Em uso
 Serialização	nlohmann/json	Em uso
 Testes automatizados	Google Test	Confirmar integração atual
 Análise estática	SonarCloud	Em configuração (CI)
-GPU	CUDA	Pesquisa futura
+GPU	CUDA (float32/cuBLAS)	Em uso no pré-treino 16k (`main_train_cuda_v2`, gates P2–P9, 1 ou 2 GPUs)
+Treino em nuvem	Kaggle GPU (T4/P100)	Em uso no piloto de pré-treino 16k
+Artefatos de modelos	Hugging Face Hub	Em uso para marcos de checkpoints (270M–400M)
 Runtime de modelos locais	llama.cpp	Possível integração futura
 Computação quântica	Qiskit / IBM Quantum	Pesquisa futura
 As tecnologias futuras aparecem aqui como possibilidades de estudo, não como dependências obrigatórias do núcleo atual.
@@ -619,6 +706,8 @@ Os documentos do projeto ficam na pasta `docs/`. Alguns dos principais:
 | Documento | Conteúdo |
 |---|---|
 | [`docs/arquitetura/componentes.md`](docs/arquitetura/componentes.md) | Arquitetura técnica geral |
+| [`docs/arquitetura/pretreino_16k_shards.md`](docs/arquitetura/pretreino_16k_shards.md) | Pré-treino 16k: shards uint16, retomada, data parallel 2 GPUs, Kaggle e marcos HF |
+| [`docs/STATUS.md`](docs/STATUS.md) | Estado real por fase (concluído / em andamento / planejado) |
 | [`docs/visao/personalidade.md`](docs/visao/personalidade.md) | Diretrizes da persona |
 | [`docs/visao/casa.md`](docs/visao/casa.md) | Metáfora da Casa e arquitetura |
 | [`docs/visao/felix.md`](docs/visao/felix.md) | Conceito e comportamento do IAgato |

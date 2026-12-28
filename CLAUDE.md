@@ -32,6 +32,8 @@ ctest --test-dir build
 - `src/rnn/` — LSTM/RNN
 - `src/attention/` — Attention, MHA, LayerNorm, FeedForward e Block
 - `src/attention_eigen/` — Atenção 2D em Eigen
+- `src/treino/` — Trainer v2 CUDA (`main_train_cuda_v2.cu`)
+- `scripts/treino/` — pretokenização, Kaggle, marcos HF e teste DP
 - `tests/` — Testes unitários
 - `chat_cli.cpp` — Chat de terminal (NATC v1 + BPE v2)
 - `third_party/` — Libs externas
@@ -42,10 +44,22 @@ ctest --test-dir build
   `max_seq=128`, `ff=1024`, `58.371.176` bytes.
 - BPE v2: `holdout/fase6/bpe_v2/vocab.json`, 8000 tokens, marcador `▁` como
   sufixo, especiais `<unk>=0`, `<s>=1`, `</s>=2`, `<pad>=3`.
-- Chat lê o `.bin` diretamente; não depende de `output_pesos.json.json`.
-- Checkpoints `.bin` ficam fora do Git em `/home/rodrigo/natacha_artefatos/`.
-- Treino sequencial (1 thread) atinge 83,0 °C no `Package id 0` (limite
-  `high = 85,0 °C`); multi-threading em CPU adiado nesta etapa.
+- Chat lê o `.bin` diretamente; não depende de `output_pesos.json.json`. Aceita
+  BPE v2 (padrão) e BPE 16k (`--vocab dados/embeddings/bpe_16k/vocab_16k.json`).
+- Checkpoints `.bin` ficam fora do Git em `/home/rodrigo/natacha_artefatos/` e,
+  na Fase 7, em `/kaggle/working/natacha_ckpts/` (marcos 270M–400M no HF).
+- Fase 7 em andamento: pré-treino 16k (`16k / 512d / 8L / ff=2048 / max_seq=512
+  / heads=1`, ~41,9M parâmetros; NATC v1 de 335.059.080 bytes por checkpoint),
+  corpus mix de ~1,5B tokens em 23 shards uint16, trainer CUDA v2
+  (`--pretok`, `--gpus 1|2`, `--gates-only` P2–P9, `--eval-only` holdout na GPU
+  com fallback `--eval-cpu`, retomada por `estado.json` bit-a-bit em 1 GPU).
+  Piloto no Kaggle retomado de 260M (`ckpt_tok000260001328.bin` + `estado.json`)
+  rumo a 400M. Data parallel 2 GPUs com `--batch 8` global: bloco 270M→280M em
+  19 min contra ~36 min em 1 GPU (~1,8x; velocidade medida, **qualidade não
+  validada**). Qualidade ainda pendente: loss de 270M–280M e holdout 270M/280M
+  com `--eval-only` a registrar; geração incoerente.
+- Treino sequencial em CPU (1 thread) atinge 83,0 °C no `Package id 0` (limite
+  `high = 85,0 °C`); multi-threading em CPU adiado. O treino pesado usa CUDA/GPU.
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence

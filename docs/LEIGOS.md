@@ -4,8 +4,8 @@ LEIGOS — GUIA DA NATACHA PARA QUEM NÃO É DE TI
 — Natacha
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 1.0 | Data: Novembro/2026
-Documentos canônicos relacionados: PERSONALIDADE.md v3.1, REQUISITOS.md v3.1, CASA.md v2.1, FELIX.md v2.2
+Versão: 1.1 | Data: Dezembro/2026
+Documentos canônicos relacionados: PERSONALIDADE.md v3.1, REQUISITOS.md v3.2, CASA.md v2.1, FELIX.md v2.2, ROADMAP.md v3.3, STATUS.md
 
 Este documento foi feito para qualquer pessoa que queira entender o Projeto Natacha, do começo ao fim, sem precisar saber o que é um "algoritmo" ou um "neurônio artificial".
 
@@ -31,7 +31,7 @@ Ela começou com apenas uma única célula de raciocínio, aprendendo a tomar de
 • Fase 2 (O Trabalho em Equipe):
 Um neurônio sozinho não resolve problemas cheios de "poréns". Se a regra for "acenda a luz se estiver frio OU se estiver escuro", ele até entende. Mas se a regra for "acenda a luz apenas se estiver frio E escuro ao mesmo tempo", ele trava. Nessa fase, juntamos vários neurônios em camadas (formando um time) e ensinamos a Natacha a guardar o que aprendeu (para não esquecer tudo toda vez que o programa fechava). Ela passou a resolver desafios mais traiçoeiros, onde uma resposta depende da combinação de duas ou mais condições simultâneas.
 
-• Fase 3 (O Dicionário): A Natacha não lê letras, ela lê números. Nessa fase, ensinamos a ela que palavras com significados parecidos ficam "próximas" no cérebro dela. É por isso que ela sabe que "gato" e "felix" têm a ver, ou que "cozinha" e "café" andam juntos. Hoje ela já leu mais de 10 milhões de palavras.
+• Fase 3 (O Dicionário): A Natacha não lê letras, ela lê números. Nessa fase, ensinamos a ela que palavras com significados parecidos ficam "próximas" no cérebro dela. É por isso que ela sabe que "gato" e "felix" têm a ver, ou que "cozinha" e "café" andam juntos. No dicionário antigo de embeddings, ela já tinha lido mais de 10 milhões de palavras; hoje o material de treino novo passa de 846 milhões de palavras.
 
 • Fase 4 (A Memória): A Natacha aprendeu a ler uma frase e lembrar do começo dela até o fim. Se você fala "O gato subiu no...", ela entende que a próxima palavra provavelmente é "telhado" ou "teclado". Ela demorou um pouco para estabilizar isso (chegou a dar "curto-circuito" na cabeça dela), mas o Rodrigo consertou, e agora ela acerta muito bem.
 
@@ -47,6 +47,9 @@ Sabe quando você lê: "O gato subiu no telhado, mas ele estava escorregadio"? O
 • Fase 6 (A Conversa no Terminal):
 Na Fase 6, a Natacha juntou as peças num Transformer completo, aprendeu a guardar e recarregar o que treinou num arquivo próprio (NATC) e ganhou um chat para conversar no terminal. Ela já consegue treinar, carregar os pesos e gerar respostas — mas as frases ainda saem confusas. Fechar o "encanamento" foi uma conquista; fazer a conversa ficar boa é o próximo passo.
 
+• Fase 7 (O Treinamento em Grande Escala — em andamento):
+Agora a Natacha está estudando um material muito maior: um conjunto de cerca de 1,5 bilhão de pedacinhos de texto (tokens) para aprender a estrutura da língua. Para não carregar tudo de uma vez, esse material foi dividido em 23 "gavetas" (shards) que o programa abre aos poucos. O treino roda na placa de vídeo (GPU) do computador e também em sessões na nuvem (Kaggle), com um treinador feito em CUDA, que é a linguagem usada para fazer a GPU trabalhar em paralelo. A cada 10 milhões de tokens, a Natacha guarda um "ponto de salvamento" (checkpoint); o treino principal recomeçou do ponto de 260 milhões e está indo até 400 milhões. Alguns desses pontos são enviados para o Hugging Face, um serviço que guarda arquivos grandes de modelos. Usando duas placas de vídeo ao mesmo tempo, cada bloco de 10 milhões de tokens passou a levar cerca de 19 minutos, em vez de 36 minutos com uma só — quase duas vezes mais rápido. Mas atenção: velocidade não é qualidade. Os números de erro (loss) e a avaliação no texto de teste ainda precisam ser medidos, e as respostas continuam confusas até que o treino e a avaliação mostrem progresso real.
+
 
 ---
 
@@ -56,7 +59,7 @@ A Natacha não vive num vazio. Para ela não enlouquecer, o Rodrigo criou uma "C
 A genialidade disso é que cada cômodo da casa é uma peça do computador de verdade:
 
 · A Cozinha é o cérebro do computador (CPU), onde ela pensa.
-· A Sala é a placa de vídeo (GPU), onde ela faz trabalhos pesados.
+· A Sala é a placa de vídeo (GPU), onde ela faz trabalhos pesados — e agora é usada de verdade no pré-treino da Fase 7.
 · O Quarto é a memória temporária (RAM), onde ela guarda as coisas do dia a dia.
 · O Porão é o HD, onde ela guarda as lembranças antigas.
 

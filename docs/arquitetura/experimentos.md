@@ -194,3 +194,103 @@ Todos os `.bin` acima ficam fora do Git, em `/home/rodrigo/natacha_artefatos/`.
   etapa**, em favor do fluxo de inferência via terminal (`chat_cli` /
   `natacha_chat`). O teto térmico observado não justifica arriscar o hardware
   para ganhar paralelismo nesta fase.
+
+---
+
+## Pré-treino 16k em CUDA — corpus, shards, data parallel e qualidade pendente (Dezembro/2026)
+
+Esta seção registra o início da Fase 7: o pré-treino do núcleo de ~41,9M
+parâmetros em CUDA, com corpus de ~1,5B tokens em shards uint16. O pipeline
+está operacional e em execução; a qualidade de geração **não** está concluída.
+
+### Tokenizer BPE 16k e corpus
+
+- `dados/embeddings/bpe_16k/vocab_16k.json`: 16.000 tokens; especiais
+  `<|unk|>=0`, `<|bos|>=1`, `<|eos|>=2`, `<|pad|>=3`, `<|user|>=4`,
+  `<|assistant|>=5`; marcador `▁` como sufixo de fim de palavra.
+- Treinado em amostra de 399,8 MB (Carolina 55% + Madras1 real 45%).
+- Paridade C++ ↔ SentencePiece: 99,998% (631.048/631.059 linhas idênticas),
+  com NFKC próprio em `src/embeddings/nfkc.hpp` (tabelas geradas por
+  `scripts/dados/gerar_nfkc_header.py`, 46 overrides e 261 composições não
+  aplicadas).
+- Corpus mix: `dados/corpus_mix/mix_treino.txt` com 3.964.434 linhas,
+  846.377.277 palavras e ~1,5B tokens (Carolina 55% + Madras1 45%).
+- Holdout congelado e versionado: `dados/corpus_mix/mix_holdout.txt` (1.370
+  linhas, 282.350 palavras, 1,8 MB; SHA-256
+  `ed1dc326ccdbc31de3ebb6d17b5efdd9bdca0a5c51dfa7049ca8af3d297d9e85`).
+- Auditoria: boilerplate 1,05% (treino) e 0,15% (holdout), duplicatas exatas
+  0,255% no treino.
+
+### Pretokenização em shards uint16
+
+- `scripts/treino/pretokenizar.py` gerou 23 shards em `dados/pretok_16k`
+  (2,9 GB): 1.507.557.666 tokens em 4.139.239 linhas; `max_id=15999` (emoji 🥉,
+  não `<|pad|>`), sem ids especiais vazando no treino.
+- Formato `shard_NNNNN.tok` (`NTSH`, versão, `n_tok`, 32 B do sha256 do vocab,
+  `uint16[]`) e `.idx` (`NTSI`, versão, `n_lin`, offsets); manifesto com
+  `vocab_sha256`, `bos/eos`, `max_seq`, totais e hashes por shard.
+- O trainer valida `sha256(vocab_16k.json)` contra o manifesto e aborta se o
+  vocabulário mudou. Linhas com mais de 512 tokens são fatiadas em janelas de
+  510 ids com bos/eos próprios (nada é truncado).
+
+### Configuração do treino
+
+- `src/treino/main_train_cuda_v2.cu`: CUDA float32 com cuBLAS e fallback host.
+- Config exata do piloto: `--pretok dados/pretok_16k --vocab
+  dados/embeddings/bpe_16k/vocab_16k.json --dim 512 --layers 8 --ff 2048
+  --max-seq 512 --heads 1 --batch 8 --lr 3e-4 --seed 42 --gpus 2`, sem
+  alteração dos gates P2–P9.
+- Checkpoint NATC v1: `335.059.080` bytes (formato ainda em `double`).
+- `--save-dir ckpts --save-every 10000000 --keep 3` grava
+  `ckpt_tok<12 dígitos>.bin` (+ `.json`) e `estado.json`; `--retomar` reposiciona
+  o cursor sem decodificar tokens (bit-a-bit em 1 GPU).
+- Gates P2–P9 (`--gates-only`): paridade GPU ↔ Eigen; P8 (acumulação) com piso
+  float32 de `1e-3` (tolerâncias estritas `1e-6/1e-5/1e-5` apenas diagnóstico).
+- Avaliação holdout na GPU: `--eval-only --pesos <ckpt> --holdout
+  dados/corpus_mix/mix_holdout.txt`, até 2 GPUs, com fallback `--eval-cpu`.
+
+### Data parallel em 2 GPUs — medições
+
+O modo `--gpus 2` usa `--batch 8` como lote **global** (4 sequências por GPU,
+sem dobrar o batch), replica modelo/gradientes, faz all-reduce do pool de
+gradientes via `cudaMemcpyPeerAsync` (P2P) ou staging pinned no host e aplica
+um único `sgd_step` por lote global. `estado.json` grava `gpus=2`; retomar 2→1
+GPU mantém contadores e fica dentro da tolerância float32. Teste comparativo
+isolado em `scripts/treino/test_dp_1v2.sh` + `scripts/treino/comparar_natc.py`:
+ganho de velocidade de **1,75x–1,85x** (qualidade não validada).
+
+Tempos medidos (relógio, por bloco de 10M tokens):
+
+| Bloco | Modo | Tempo |
+|---|---|---|
+| 240M → 250M | 1 GPU | ~36 min (2.128 s, linha `Epoch 1 ... 2128s`) |
+| 250M → 260M | 1 GPU | ~36 min |
+| 260M → 270M | 2 GPUs (`--gpus 2`) | menos de 20 min |
+| 270M → 280M | 2 GPUs | 19 min |
+
+Ganho de velocidade medido: **~1,8x**, compatível com o teste isolado —
+**qualidade ainda não validada**. Custo de partida do primeiro bloco em 2 GPUs:
+~40–43 min (compilação `nvcc`, gates P2–P9, download do checkpoint e
+carregamento dos pesos); fica separado do ritmo normal porque não se repete a
+cada bloco.
+
+**Projeção (não é medição):** com 19 min por 10M, os 120M restantes até 400M dão
+~4h de relógio, sem contar partidas e eventuais quedas; a cota do Kaggle é de
+30h por semana.
+A retomada oficial no Kaggle parte de `ckpt_tok000260001328.bin` + `estado.json`
+(260M) e usa `MAX_TOKENS=400000000` para seguir até 400M; os marcos
+`270000000,280000000,290000000,300000000,325000000,350000000,375000000,400000000`
+são enviados ao Hugging Face por `scripts/treino/subir_marcos_hf.py`
+(ledger local idempotente; hook em loop no script do Kaggle + varredura final).
+
+### Qualidade: ainda pendente
+
+O ganho medido é de **velocidade**, não de qualidade (**qualidade não
+validada**). Ainda faltam:
+
+- colar a `loss` do bloco 270M–280M nos registros;
+- medir o holdout de 270M e 280M com `--eval-only` para provar que o ganho de
+  velocidade não piorou o modelo.
+
+As saídas de geração continuam incoerentes; nenhuma conclusão de qualidade de
+diálogo deve ser tirada destes números.

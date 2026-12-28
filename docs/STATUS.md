@@ -11,16 +11,18 @@ Estado real do documento em Dezembro/2026. Este arquivo lista o que está conclu
 | Fase 5 — Self-Attention | Concluída | Attention, MHA, LayerNorm e FeedForward; backward validado por gradiente numérico (erro < 1e-9) |
 | Fase 6 — Transformer | Concluída (pipeline) | Modelo completo com embeddings posicionais, cabeça de saída, treino, `--init-pesos` e checkpoints atômicos (`--save-every`); geração ainda incoerente |
 | Chat CLI (`chat_cli.cpp` / `natacha_chat`) | Concluída | C++17; leitura direta NATC v1 (`0x4E415443`), BPE v2 (8000 tokens), flags `--pesos/--vocab/--max-tokens/--temp/--top-k/--seed`, banner e validação de entrada |
-| Benchmark térmico / paralelismo CPU | Adiado nesta etapa | Treino sequencial (1 thread) atinge 83,0 °C no `Package id 0`; limite `high = 85,0 °C` da máquina. Multi-threading em CPU descartado por ora |
-| Fase 7 — SLM (Small Language Model) | Planejada | 10M–50M parâmetros; foco em qualidade de geração |
+| Benchmark térmico / paralelismo CPU | Adiado nesta etapa | Treino sequencial (1 thread) atinge 83,0 °C no `Package id 0`; limite `high = 85,0 °C` da máquina. Multi-threading em CPU descartado por ora; treino pesado migrou para CUDA/GPU |
+| Fase 7 — SLM (Small Language Model) | Em andamento | Pré-treino 16k (`dim=512`, `layers=8`, `ff=2048`, `max_seq=512`, `heads=1`, ~41,9M parâmetros); pilotos em CUDA/Kaggle retomados de 260M rumo a 400M; qualidade de geração ainda não avaliada/concluída |
 | Tokenizer BPE 16k (pré-treino) | Concluída | `vocab_16k.json` com `unk=0, bos=1, eos=2, pad=3, user=4, assistant=5`; treinado em amostra de 399,8 MB (Carolina 55% + Madras1 real 45%) |
 | Paridade C++ ↔ sentencepiece | Concluída | 99,998% (631.048/631.059 linhas idênticas); NFKC próprio em `src/embeddings/nfkc.hpp` com tabelas geradas |
 | Corpus de pré-treino 1,5B tokens | Concluído (dados fora do Git) | `dados/corpus_mix/mix_treino.txt`: 3.964.434 linhas, 846.377.277 palavras, ~1.500.000.000 tokens; boilerplate 1,05%; duplicatas 0,255% |
 | Pretokenização em shards uint16 | Concluída | 23 shards (`dados/pretok_16k`, 2,9 GB), 1.507.557.666 tokens em 4.139.239 linhas; manifesto com sha256 do vocab e offsets por linha |
-| Loader por shard + retomada | Concluído | `--pretok/--save-dir/--save-every/--keep/--retomar/--state/--seed`; retomada bit-a-bit idêntica ao treino ininterrupto |
-| Rotação local de checkpoints | Concluído | Checkpoint a cada 10M tokens, mantém os `--keep 3` últimos `.bin` de ~335 MB (config 512d/8L) |
-| Piloto 250M no Kaggle (GPU) | Preparado, não executado | `scripts/treino/kaggle_piloto_250m.sh` compila, roda gates P2–P9 e só então treina |
-| Fases 8 a 10 | Planejadas / Longo Prazo | Escala GPU, Sótão Quântico, LLM Completa |
+| Loader por shard + retomada | Concluído | `--pretok/--save-dir/--save-every/--keep/--retomar/--state/--seed`; retomada bit-a-bit idêntica ao treino ininterrupto em 1 GPU |
+| Trainer v2 CUDA (float32/cuBLAS) | Concluído | `src/treino/main_train_cuda_v2.cu`; gates P2–P9 (`--gates-only`, P8 com piso float32 `1e-3`); avaliação holdout na GPU (`--eval-only`, fallback `--eval-cpu`); data parallel 2 GPUs (`--gpus 2`, batch global divisível por 2, al-reduce P2P/host); `estado.json` grava `gpus` |
+| Rotação local de checkpoints | Concluído | Checkpoint a cada 10M tokens, mantém os `--keep 3` últimos `.bin` de ~335 MB (config 512d/8L, NATC v1 de 335.059.080 bytes) |
+| Piloto/retomada no Kaggle (GPU) | Em andamento | `scripts/treino/kaggle_piloto_250m.sh` compila com `nvcc`, roda gates P2–P9 e treina com `GPUS=1|2`, `STATE` explícito e upload HF em loop + varredura final. Retomada oficial de 260M (`ckpt_tok000260001328.bin` + `estado.json`) rumo a 400M (`MAX_TOKENS=400000000`); marcos de 270M–400M no Hugging Face |
+| Desempenho em 2 GPUs | Velocidade medida; qualidade não validada | Blocos de 10M: 1 GPU ~36 min (240M→250M em 2.128 s; 250M→260M ~36 min); 2 GPUs 260M→270M <20 min e 270M→280M 19 min. Ganho de velocidade ~1,8x (teste isolado 1,75x–1,85x). Partida do primeiro bloco 2 GPUs ~40–43 min. Projeção (não medição): ~4h para os 120M restantes até 400M, sem partidas/quedas; cota Kaggle 30h/semana. Loss de 270M–280M e holdout de 270M/280M (`--eval-only`) ainda a registrar |
+| Fases 8 a 10 | Planejadas / Longo Prazo | Escala maior/MoE, Sótão Quântico, LLM Completa (CUDA e 2 GPUs já em uso antecipado no pré-treino 16k) |
 | Fase A — Persona | Documentada, implementação pendente | PERSONALIDADE.md v3.1 |
 | Fase C — Félix | Documentado, implementação pendente | FELIX.md v2.2 |
 | Fase D — Casa | Documentado, implementação pendente | CASA.md v2.1 |
@@ -65,6 +67,10 @@ Fontes: Carolina (wik/leg/jud/uni/soc/pub) 55% + Madras1 real filtrado 45%; `dat
 - `--gates-only` roda P2–P9 (paridade GPU↔Eigen) e sai com 0 sem treinar; exige build CUDA.
 - `scripts/treino/subir_marcos_hf.py` envia marcos de tokens (default 270M–400M) para o Hugging Face (token em `HF_TOKEN`, ledger local idempotente, `--loop` para rodar como hook; retorna falha real de upload e o loop tenta de novo).
 - `scripts/treino/kaggle_piloto_250m.sh` compila com `nvcc`, roda `--gates-only` e então o piloto com rotação/retomada em `GPUS=1` (default) ou `GPUS=2` (data parallel), `--state` explícito; se `HF_REPO` estiver definido, sobe os marcos em loop e faz varredura final one-shot.
+- Retomada oficial no Kaggle: `ckpt_tok000260001328.bin` + `estado.json` de 260M; usar `MAX_TOKENS=400000000` para seguir até 400M.
+- Desempenho de velocidade medido por bloco de 10M em `--gpus 2 --batch 8` global (sem mudança nos gates): 240M→250M ~36 min em 1 GPU (2.128 s), 250M→260M ~36 min em 1 GPU, 260M→270M <20 min em 2 GPUs e 270M→280M 19 min em 2 GPUs — ganho de velocidade ~1,8x, batendo com o teste isolado (1,75x–1,85x); **qualidade não validada**. O custo de partida do primeiro bloco em 2 GPUs foi ~40–43 min (compilação `nvcc`, gates P2–P9, download/carga do checkpoint).
+- Projeção de cota (não é medição): 19 min/10M para os 120M restantes até 400M dá ~4h de relógio, sem contar partidas e quedas; a cota do Kaggle é de 30h/semana.
+- Qualidade pendente: colar a loss do bloco 270M–280M e medir o holdout de 270M e 280M com `--eval-only`; sem isso há velocidade medida, mas não prova de qualidade preservada.
 
 ### Tokenizer e paridade
 

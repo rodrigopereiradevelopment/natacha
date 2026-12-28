@@ -1,8 +1,8 @@
 ARQUITETURA — PROJETO NATACHA
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 2.2 | Data: Dezembro/2026
-Documentos canônicos relacionados: REQUISITOS.md v3.2, ROADMAP.md v3.2, GLOSSARIO.md v2.1, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, REFERENCIAS.md v1.0
+Versão: 2.3 | Data: Dezembro/2026
+Documentos canônicos relacionados: REQUISITOS.md v3.2, ROADMAP.md v3.3, GLOSSARIO.md v2.2, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, REFERENCIAS.md v1.0
 
 ---
 
@@ -147,10 +147,16 @@ FASE 6 — Transformer
 
 FASE 7 — SLM (Small Language Model)
 
-· Treinamento com dados reais (corpus da Natacha, 50k tokens alvo)
-· ~10M–50M parâmetros
-· Inferência local
-· Status: planejada (RF-35, RF-36)
+· Treinamento com dados reais: corpus mix de ~1,5B tokens (Carolina 55% + Madras1 45%), 3.964.434 linhas, 846.377.277 palavras
+· ~41,9M parâmetros na config atual (`16k / 512d / 8L / ff=2048 / max_seq=512 / heads=1`), dentro da meta de 10M–50M
+· Tokenizer BPE 16k (16.000 tokens) com paridade C++ ↔ SentencePiece de 99,998%
+· Pretokenização em 23 shards uint16 (2,9 GB; 1.507.557.666 tokens em 4.139.239 linhas) com `vocab_sha256` no manifesto
+· Trainer CUDA v2 float32/cuBLAS (`src/treino/main_train_cuda_v2.cu`), gates P2–P9 (`--gates-only`), avaliação holdout na GPU (`--eval-only`, fallback `--eval-cpu`), data parallel em 1 ou 2 GPUs (`--gpus 1|2`)
+· Retomada por `estado.json` (bit-a-bit em 1 GPU; 2→1 GPU dentro da tolerância float32), checkpoints NATC v1 de 335.059.080 bytes a cada 10M tokens (`--keep 3`)
+· Piloto no Kaggle (`kaggle_piloto_250m.sh`) retomado de 260M rumo a 400M, com marcos de 270M–400M enviados ao Hugging Face
+· Ganho de velocidade medido em 2 GPUs (qualidade não validada): bloco 270M→280M em 19 min contra ~36 min por bloco em 1 GPU (~1,8x; teste isolado 1,75x–1,85x); primeiro bloco 2 GPUs com partida de ~40–43 min
+· Inferência local: chat já aceita o BPE 16k via `--vocab`, mas a qualidade de geração ainda é incoerente
+· Status: em andamento (RF-35, RF-36); loss do bloco 270M–280M e holdout de 270M/280M com `--eval-only` ainda pendentes
 
 FASE 7.5 — MoE Hierárquica (8x8) e Expert de Identidade
 
@@ -165,9 +171,9 @@ FASE 7.5 — MoE Hierárquica (8x8) e Expert de Identidade
 FASE 8 — Escalar
 
 · Mais dados, mais parâmetros
-· CUDA para aceleração em GPU
-· Integração com llama.cpp para modelos pré-treinados
-· Status: futura
+· CUDA para aceleração em GPU — já antecipada e em uso no pré-treino 16k da Fase 7 (`main_train_cuda_v2.cu`, float32/cuBLAS, data parallel 1 ou 2 GPUs)
+· Integração com llama.cpp para modelos pré-treinados — futura
+· Status: escala maior/MoE futura; CUDA e 2 GPUs já em uso antecipado
 
 FASE 9 — Sótão Quântico (Escopo Futuro)
 
@@ -196,7 +202,9 @@ Testes Google Test Framework maduro para C++, cobertura mensurável
 Serialização nlohmann/json Simples, header-only, ideal para persistência de pesos/embeddings
 HTTP cpr (C++ Requests) Wrapper moderno sobre libcurl, para integração com APIs externas
 Logging spdlog Logging assíncrono de alta performance
-GPU (futuro) CUDA Aceleração paralela para treino em larga escala
+GPU CUDA (float32/cuBLAS) Em uso no pré-treino 16k (`main_train_cuda_v2`, gates P2–P9, `--gpus 1|2`)
+Treino em nuvem Kaggle GPU (T4/P100) Em uso no piloto/retomada do pré-treino 16k
+Artefatos de checkpoints Hugging Face Hub Em uso para marcos 270M–400M
 Modelo Local (futuro) llama.cpp Inferência eficiente de LLMs em C++ (referenciado como "motor de luz")
 Frontend (projetos externos) TypeScript (Angular, Next.js) ARCA e EditeCC
 Segurança (projetos externos) Rust Sentinel
@@ -466,27 +474,84 @@ Latência alvo: < 2 segundos do fim do input ao início da síntese (RNF-01).
   tensores na mesma ordem do `save_pesos`.
 · Configuração: um `.json` ao lado do `.bin`, com as mesmas dimensões
   (`vocab_size`, `dim`, `layers`, `max_seq`).
-· Arquitetura registrada: `vocab=8000`, `dim=256`, `layers=4`, `max_seq=128`,
+· Arquitetura registrada (Fase 6): `vocab=8000`, `dim=256`, `layers=4`, `max_seq=128`,
   `ff=1024`, `58.371.176` bytes.
+· Config de pré-treino 16k (Fase 7): `vocab=16000` (BPE 16k), `dim=512`,
+  `layers=8`, `max_seq=512`, `ff=2048`, `heads=1`, ~41,9M parâmetros. O
+  formato continua em `double`, resultando em `335.059.080` bytes por checkpoint.
 · Checkpoints: `--save-every N` grava a cada `N` tokens; `0`/ausente salva só
   no final. Exige `--save-pesos` e é ignorado em `--eval-only`.
-· Atomicidade: arquivos temporários no mesmo diretório, `flush`, `close` e
-  `rename` — primeiro o `.bin`, depois o `.json`. Uma falha no segundo rename
-  remove os temporários e encerra com código `1` (RNF-07).
+· Atomicidade (main_train_eigen): arquivos temporários no mesmo diretório,
+  `flush`, `close` e `rename` — primeiro o `.bin`, depois o `.json`. Uma falha no
+  segundo rename remove os temporários e encerra com código `1` (RNF-07).
+· Checkpoints do trainer v2: `--save-dir DIR --save-every N --keep K` grava
+  `ckpt_tok<12 dígitos>.bin` (+ `.json`) e `DIR/estado.json` (época, `pos_global`,
+  `gtok`, `step`, `seed`, `vocab_sha256`, `gpus`, checkpoint); a rotação mantém
+  os `K` últimos `.bin` (~335 MB cada com `--keep 3`).
 · Carregamento: o chat valida cabeçalho, limites de segurança, dimensões de
   cada tensor, falhas de leitura (`gcount()`) e o tamanho exato do arquivo antes
   de alocar. Não depende de config externo.
 
-7.4 Chat de Terminal e Inferência
+7.4 Pré-treino 16k em CUDA (trainer v2)
+
+· Implementação: `src/treino/main_train_cuda_v2.cu`, CUDA float32 com cuBLAS e
+  fallback de compilação host (smoke sem GPU). Compila com `nvcc` no Kaggle
+  (`CUDA_ARCH=sm_75` para T4, `sm_60` para P100).
+· Dados: loader por shards uint16 (`--pretok DIR`, `--shards-dir DIR`) lê
+  `shards_manifest.json`, valida `sha256(vocab_16k.json)` contra o manifesto e
+  aborta se o vocabulário mudou. Não carrega o corpus inteiro na RAM.
+· Shards: 23 arquivos em `dados/pretok_16k` (2,9 GB), 1.507.557.666 tokens,
+  4.139.239 linhas; `max_id=15999` (emoji 🥉), sem ids especiais vazando no
+  treino. Linhas com mais de 512 tokens são fatiadas em janelas de 510 ids com
+  bos/eos próprios, sem truncar.
+· Config registrada: `--dim 512 --layers 8 --ff 2048 --max-seq 512 --heads 1`,
+  ~41,9M parâmetros.
+· Gates P2–P9 (`--gates-only`): comparam GPU ↔ Eigen antes de treinar e
+  abortam em divergência. O P8 (acumulação) usa piso float32 de `1e-3`; as
+  tolerâncias estritas `1e-6/1e-5/1e-5` ficam como diagnóstico.
+· Avaliação: `--eval-only --pesos CKPT.bin --holdout ARQ` roda até 2 GPUs e cai
+  para CPU com `--eval-cpu`; o holdout congelado é
+  `dados/corpus_mix/mix_holdout.txt` (1.370 linhas, 282.350 palavras, 1,8 MB).
+· Data parallel (`--gpus 2`): `--batch` é o lote global (8 no piloto, 4 por
+  GPU; precisa ser divisível por 2). Cada GPU replica modelo e gradientes e o
+  backward é escalado por `1/bs_global`; o all-reduce soma um pool contíguo de
+  gradientes via `cudaMemcpyPeerAsync` (P2P) ou staging pinned no host,
+  seguido de um único `sgd_step` por lote global. Gates P2–P9 não mudam.
+· Retomada: `--retomar` lê `estado.json` (inclusive o campo `gpus`; estados
+  antigos sem o campo valem como 1 GPU) e reposiciona o cursor sem decodificar
+  tokens; shuffle reproduzível por `(seed, época)`. Retomada em 1 GPU é
+  bit-a-bit idêntica ao treino ininterrupto; 2→1 GPU difere apenas na ordem de
+  soma dos gradientes (tolerância float32, testada por
+  `scripts/treino/test_dp_1v2.sh`).
+· Desempenho de velocidade medido (blocos de 10M; qualidade não validada;
+  `--gpus 2`, batch global 8, gates inalterados): 1 GPU ~36 min (240M→250M em
+  2.128 s; 250M→260M ~36 min); 2 GPUs 260M→270M <20 min e 270M→280M 19 min.
+  Ganho de velocidade ~1,8x, compatível com o teste isolado (1,75x–1,85x).
+  Primeiro bloco em 2 GPUs: ~40–43 min de partida (compilação `nvcc`, gates
+  P2–P9, download e carga dos pesos).
+· Operação: `scripts/treino/kaggle_piloto_250m.sh` compila, roda gates, treina
+  com `GPUS=1|2`, `STATE` explícito, rotação e (se `HF_REPO`/`HF_TOKEN`)
+  upload em loop + varredura final; `scripts/treino/subir_marcos_hf.py` envia
+  marcos de 270M–400M com ledger local idempotente. Cota do Kaggle: 30h/semana;
+  projeção (não é medição) de 19 min/10M indica ~4h para os 120M restantes até
+  400M, sem contar partidas e eventuais quedas.
+· Qualidade pendente: loss do bloco 270M–280M e holdout de 270M e 280M com
+  `--eval-only` ainda não registrados; não há conclusão de qualidade de geração.
+· Referência detalhada: `docs/arquitetura/pretreino_16k_shards.md`.
+
+7.5 Chat de Terminal e Inferência
 
 · Implementação: `chat_cli.cpp` em C++17, compilado por `g++` ou pelo alvo CMake
   `natacha_chat`.
 · Pesos: leitura direta do binário NATC v1; o antigo `output_pesos.json.json`
   não é mais necessário.
-· Tokenização: BPE v2 (`dados/embeddings/holdout/fase6/bpe_v2/vocab.json`,
+· Tokenização: padrão BPE v2 (`dados/embeddings/holdout/fase6/bpe_v2/vocab.json`,
   8000 tokens), com `<unk>`, `<s>`, `</s>`, `<pad>` e marcador `▁` como sufixo
-  de fim de palavra. Codificação por ordem de merges inferida dos IDs;
-  decodificação remove os tokens especiais.
+  de fim de palavra. O loader também aceita a convenção BPE 16k
+  (`<|unk|>=0`, `<|bos|>=1`, `<|eos|>=2`, `<|pad|>=3`, `<|user|>=4`,
+  `<|assistant|>=5`) quando `--vocab` aponta para
+  `dados/embeddings/bpe_16k/vocab_16k.json`. Codificação por ordem de merges
+  inferida dos IDs; decodificação remove os tokens especiais.
 · Prompt: `<s>` + histórico + entrada atual; contexto truncado para
   `max_seq - max_tokens` e defesa adicional no loop de geração.
 · Geração: amostragem por temperatura e top-k, com `max_tokens=40`,
@@ -596,26 +661,32 @@ Camada Mecanismo
 NATACHA/
 ├── src/                      ← CÓDIGO (versionado)
 │   ├── core/                 ← neurônio, MLP
-│   ├── embeddings/           ← Skip-gram, EmbeddingManager, tokenizer
+│   ├── embeddings/           ← Skip-gram, EmbeddingManager, tokenizer, BPE, main_train_eigen
 │   ├── rnn/                  ← LSTMCell, RNNLayer, OutputLayer
 │   ├── attention/            ← Fase 5/6: Attention, MHA, LayerNorm, FeedForward, TransformerBlock
+│   ├── attention_eigen/      ← atenção 2D em Eigen (chat e trainer)
+│   ├── treino/               ← trainer v2 CUDA (main_train_cuda_v2.cu)
 │   ├── agent/                ← Modo Agente (especificado)
 │   └── vision/               ← experimentos de visão
 ├── include/natacha/          ← headers públicos
 ├── scripts/                  ← CÓDIGO (versionado)
 │   ├── normalizacao/         ← limpar_corpus.py, colocar_acentos.py
-│   ├── treino/               ← Word2Vec
+│   ├── treino/               ← pretokenizar.py, Kaggle, marcos HF, DP test
 │   ├── exportacao/
 │   ├── manutencao/
-│   ├── dados/                ← extração (Wikipédia, GigaVerbo)
+│   ├── dados/                ← extração (Wikipédia, GigaVerbo, Carolina, Madras1)
 │   ├── inspecao/
 │   └── limpeza/
 ├── dados/
 │   ├── pesos/                ← pesos treinados (.json)
+│   ├── corpus_mix/           ← mix_treino.txt (fora do git) + mix_holdout.txt
+│   ├── pretok_16k/           ← 23 shards uint16 + manifesto (fora do git, 2,9 GB)
 │   └── embeddings/
 │       ├── original/         ← fonte da verdade (autorais versionados)
 │       ├── limpo/            ← derivado — fora do git
 │       ├── acentuado/        ← derivado — fora do git
+│       ├── bpe_16k/          ← vocab BPE 16k versionado
+│       ├── holdout/fase6/    ← BPE v2 e holdout da Fase 6
 │       ├── relatorios/       ← auditoria pequena — versionada
 │       └── *.json / *.bin    ← embeddings e pesos — fora do git
 ├── docs/                     ← DOCUMENTAÇÃO (versionada)
@@ -681,13 +752,13 @@ Fase Entregável Documentos Status
 4 RNN + LSTM (forward + BPTT) RF-32 Concluída
 5 Self-Attention RF-33 Concluída
 6 Transformer RF-34 Concluída (pipeline); geração incoerente
-7 SLM (10M–50M params) RF-35, RF-36 Planejada
+7 SLM (10M–50M params) RF-35, RF-36 Em andamento — pré-treino 16k (~41,9M) em CUDA/Kaggle, retomado de 260M rumo a 400M; qualidade pendente
 7.5 MoE Hierárquica 8x8 + Expert de Identidade — Visão de longo prazo
-8 Escala + CUDA — Futura
+8 Escala + CUDA — CUDA/2 GPUs em uso antecipado no pré-treino 16k; escala maior/MoE futura
 9 Sótão Quântico (Qiskit) RF-38.x Futura (desejável)
 10 LLM Completa — Visão de longo prazo
 
-Meta paralela: melhorar a qualidade de geração sobre o pipeline da Fase 6 e preparar a Fase 7 (SLM). O paralelismo multi-thread em CPU foi adiado nesta etapa: o treino sequencial atinge 83,0 °C no `Package id 0`, próximo do limite `high = 85,0 °C` da máquina.
+Meta paralela: concluir o pré-treino 16k até 400M, registrar a loss do bloco 270M–280M e medir o holdout de 270M e 280M com `--eval-only` antes de qualquer conclusão sobre qualidade de geração. O paralelismo multi-thread em CPU segue adiado (83,0 °C no `Package id 0`, limite `high = 85,0 °C`); o treino pesado usa CUDA/GPU com data parallel de 1 ou 2 GPUs.
 
 ---
 
@@ -696,8 +767,8 @@ Meta paralela: melhorar a qualidade de geração sobre o pipeline da Fase 6 e pr
 
 ### Documentos internos do projeto
 - `REQUISITOS.md` v3.2 — RN-XX, RF-XX
-- `ROADMAP.md` v3.2 — fases, marcos e calendário
-- `GLOSSARIO.md` v2.1 — termos técnicos
+- `ROADMAP.md` v3.3 — fases, marcos e calendário
+- `GLOSSARIO.md` v2.2 — termos técnicos
 - `CASA.md` v2.1 — Fase D
 - `FELIX.md` v2.2 — Fase C + Fase Reservada
 - `QUANTUM_THEORY.md` v2.1 — Fase 9
