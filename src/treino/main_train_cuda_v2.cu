@@ -44,6 +44,10 @@
  *   # valida os gates P2-P9 (GPU vs Eigen) e sai sem treinar:
  *   ./main_train_cuda_v2 ... --gates-only
  *
+ *   # treino data parallel em 2 GPUs (--batch e o tamanho global);
+ *   # --gpus 2 exige --batch divisivel por 2 e grava gpus no estado.json:
+ *   ./main_train_cuda_v2 ... --gpus 2 --batch 8 --max-tokens 2000000
+ *
  * O manifesto dos shards traz o sha256 do vocab; se o vocab mudar, o treino
  * aborta em vez de usar ids inconsistentes.
  * Checkpoint periodico atomico: grava .bin + .json e renomeia.
@@ -261,6 +265,9 @@ struct CudaContext {
 
     ~CudaContext() {
         if (handle != nullptr) {
+            // Garante o dispositivo correto ao destruir handles de GPU
+            // secundaria (ex.: --gpus 2) usado pela thread principal.
+            if (device_id >= 0) cudaSetDevice(device_id);
             cublasStatus_t st = cublasDestroy(handle);
             if (st != CUBLAS_STATUS_SUCCESS) {
                 std::cerr << "cuBLAS WARNING: cublasDestroy retornou "
@@ -403,6 +410,13 @@ struct CudaModelBuffers {
     size_t bytes_activations = 0;  // soma dos buffers de ativacao (bytes)
     size_t bytes_saved     = 0;  // [P8] ativacoes salvas por camada
     size_t bytes_workspace = 0;  // [P8] workspace de loss/backward
+
+    // [DP] Todos os gradientes vivem em um unico buffer contiguo por GPU.
+    // Os ponteiros d_d* abaixo sao fatias deste pool (mesmo endereco logico
+    // de antes); o all-reduce data parallel opera no pool inteiro.
+    float* d_grads_pool = nullptr;
+    size_t grads_pool_elems = 0;
+    int device_id = -1;  // dispositivo onde o buffer foi alocado
 
     int    saved_s = 0;          // [P8] s do ultimo forward salvo
     bool   backward_ready = false;  // [P8] forward valido para backward
@@ -550,6 +564,9 @@ struct CudaModelBuffers {
     void download_weights(Model&);
     void download_grads(Model&);
     size_t bytes_weights = 0, bytes_grads = 0;
+    float* d_grads_pool = nullptr;
+    size_t grads_pool_elems = 0;
+    int device_id = -1;
     void allocate_activations(int) {}
     void free_activations() {}
     void upload_ids(const std::vector<int>&) {}
@@ -1822,11 +1839,32 @@ void CudaModelBuffers::allocate(const Model& m) {
         CUDA_CHECK(cudaMemset(*ptr, 0, n * sizeof(float)));
     };
 
+    // [DP] Pool contiguo de gradientes: um unico cudaMalloc por GPU, com os
+    // ponteiros d_d* fatiados por offset. O all-reduce opera no pool inteiro
+    // sem pack/unpack e sem alterar o uso dos tensores.
+    CUDA_CHECK(cudaGetDevice(&device_id));
+    size_t total_grad_elems = (size_t)vocab * dim + (size_t)max_seq * dim;
+    for (int l = 0; l < layers; ++l) {
+        const size_t d = (size_t)dim, ff = (size_t)m.blocks[l].ff_dim;
+        total_grad_elems += 4 * (d * d + d) + (ff * d + ff) +
+                            (d * ff + d) + 4 * d;
+    }
+    total_grad_elems += 2 * (size_t)dim;
+    total_grad_elems += (size_t)dim * vocab + vocab;
+    CUDA_CHECK(cudaMalloc(&d_grads_pool, total_grad_elems * sizeof(float)));
+    CUDA_CHECK(cudaMemset(d_grads_pool, 0, total_grad_elems * sizeof(float)));
+    grads_pool_elems = total_grad_elems;
+    float* gp = d_grads_pool;
+    auto grad_slice = [&](float*& ptr, size_t n) {
+        ptr = gp;
+        gp += n;
+    };
+
     // Embeddings + posicao
     cuda_malloc(&d_emb,        (size_t)vocab * dim);
     cuda_malloc(&d_pos,        (size_t)max_seq * dim);
-    cuda_malloc(&d_d_emb,      (size_t)vocab * dim);
-    cuda_malloc(&d_d_pos,      (size_t)max_seq * dim);
+    grad_slice(d_d_emb,        (size_t)vocab * dim);
+    grad_slice(d_d_pos,        (size_t)max_seq * dim);
 
     bytes_weights += (size_t)(vocab * dim + max_seq * dim) * sizeof(float);
     bytes_grads   += (size_t)(vocab * dim + max_seq * dim) * sizeof(float);
@@ -1846,17 +1884,17 @@ void CudaModelBuffers::allocate(const Model& m) {
         cuda_malloc(&bb.d_W1, (size_t)ff * d); cuda_malloc(&bb.d_b1, ff);
         cuda_malloc(&bb.d_W2, (size_t)d * ff); cuda_malloc(&bb.d_b2, d);
 
-        cuda_malloc(&bb.d_dWq, (size_t)d * d);  cuda_malloc(&bb.d_dbq, d);
-        cuda_malloc(&bb.d_dWk, (size_t)d * d);  cuda_malloc(&bb.d_dbk, d);
-        cuda_malloc(&bb.d_dWv, (size_t)d * d);  cuda_malloc(&bb.d_dbv, d);
-        cuda_malloc(&bb.d_dWo, (size_t)d * d);  cuda_malloc(&bb.d_dbo, d);
-        cuda_malloc(&bb.d_dW1, (size_t)ff * d); cuda_malloc(&bb.d_db1, ff);
-        cuda_malloc(&bb.d_dW2, (size_t)d * ff); cuda_malloc(&bb.d_db2, d);
+        grad_slice(bb.d_dWq, (size_t)d * d);  grad_slice(bb.d_dbq, d);
+        grad_slice(bb.d_dWk, (size_t)d * d);  grad_slice(bb.d_dbk, d);
+        grad_slice(bb.d_dWv, (size_t)d * d);  grad_slice(bb.d_dbv, d);
+        grad_slice(bb.d_dWo, (size_t)d * d);  grad_slice(bb.d_dbo, d);
+        grad_slice(bb.d_dW1, (size_t)ff * d); grad_slice(bb.d_db1, ff);
+        grad_slice(bb.d_dW2, (size_t)d * ff); grad_slice(bb.d_db2, d);
 
         cuda_malloc(&bb.d_g1, d);  cuda_malloc(&bb.d_beta1, d);
         cuda_malloc(&bb.d_g2, d);  cuda_malloc(&bb.d_beta2, d);
-        cuda_malloc(&bb.d_dg1, d); cuda_malloc(&bb.d_dbeta1, d);
-        cuda_malloc(&bb.d_dg2, d); cuda_malloc(&bb.d_dbeta2, d);
+        grad_slice(bb.d_dg1, d); grad_slice(bb.d_dbeta1, d);
+        grad_slice(bb.d_dg2, d); grad_slice(bb.d_dbeta2, d);
 
         // Pesos por bloco: 4*(d*d + d) + (ff*d + ff) + (d*ff + d) + 4*d
         size_t w = (size_t)(4*(d*d + d) + (ff*d + ff) + (d*ff + d) + 4*d);
@@ -1867,30 +1905,51 @@ void CudaModelBuffers::allocate(const Model& m) {
 
     // Final LayerNorm
     cuda_malloc(&d_g_final, dim);   cuda_malloc(&d_beta_final, dim);
-    cuda_malloc(&d_dg_final, dim);  cuda_malloc(&d_dbeta_final, dim);
+    grad_slice(d_dg_final, dim);    grad_slice(d_dbeta_final, dim);
     bytes_weights += (size_t)(2 * dim) * sizeof(float);
     bytes_grads   += (size_t)(2 * dim) * sizeof(float);
 
     // lm_head
     cuda_malloc(&d_W_lm, (size_t)dim * vocab); cuda_malloc(&d_b_lm, vocab);
-    cuda_malloc(&d_dW_lm, (size_t)dim * vocab); cuda_malloc(&d_db_lm, vocab);
+    grad_slice(d_dW_lm, (size_t)dim * vocab);  grad_slice(d_db_lm, vocab);
     bytes_weights += (size_t)(dim * vocab + vocab) * sizeof(float);
     bytes_grads   += (size_t)(dim * vocab + vocab) * sizeof(float);
 
-    std::cout << "[P1] CudaModelBuffers alocado: "
+    if (gp != d_grads_pool + total_grad_elems) {
+        std::cerr << "[DP] ERRO: pool de gradientes nao fechou ("
+                  << (gp - d_grads_pool) << " != " << total_grad_elems
+                  << ")." << std::endl;
+        std::exit(EXIT_FAILURE);
+    }
+    if (total_grad_elems * sizeof(float) != bytes_grads) {
+        std::cerr << "[DP] ERRO: bytes_grads (" << bytes_grads
+                  << ") difere do pool (" << total_grad_elems * sizeof(float)
+                  << ")." << std::endl;
+        std::exit(EXIT_FAILURE);
+    }
+
+    std::cout << "[P1] CudaModelBuffers alocado (GPU " << device_id << "): "
               << (bytes_weights / (1024ull*1024ull)) << " MiB pesos, "
               << (bytes_grads   / (1024ull*1024ull)) << " MiB gradientes, "
               << "total "
               << ((bytes_weights + bytes_grads) / (1024ull*1024ull)) << " MiB"
-              << std::endl;
+              << " [pool contiguo de gradientes]" << std::endl;
 }
 
 void CudaModelBuffers::free_all() {
+    int prev_dev = -1;
+    if (cudaGetDevice(&prev_dev) != cudaSuccess) {
+        cudaGetLastError();
+        prev_dev = -1;
+    }
+    if (device_id >= 0 && device_id != prev_dev) {
+        cudaSetDevice(device_id);
+    }
     auto cuda_free = [](float*& ptr) {
         if (ptr != nullptr) { CUDA_CHECK(cudaFree(ptr)); ptr = nullptr; }
     };
+    // Pesos: cada um tem seu proprio cudaMalloc.
     cuda_free(d_emb); cuda_free(d_pos);
-    cuda_free(d_d_emb); cuda_free(d_d_pos);
     for (auto& bb : block_bufs) {
         cuda_free(bb.d_Wq); cuda_free(bb.d_bq);
         cuda_free(bb.d_Wk); cuda_free(bb.d_bk);
@@ -1898,22 +1957,21 @@ void CudaModelBuffers::free_all() {
         cuda_free(bb.d_Wo); cuda_free(bb.d_bo);
         cuda_free(bb.d_W1); cuda_free(bb.d_b1);
         cuda_free(bb.d_W2); cuda_free(bb.d_b2);
-        cuda_free(bb.d_dWq); cuda_free(bb.d_dbq);
-        cuda_free(bb.d_dWk); cuda_free(bb.d_dbk);
-        cuda_free(bb.d_dWv); cuda_free(bb.d_dbv);
-        cuda_free(bb.d_dWo); cuda_free(bb.d_dbo);
-        cuda_free(bb.d_dW1); cuda_free(bb.d_db1);
-        cuda_free(bb.d_dW2); cuda_free(bb.d_db2);
         cuda_free(bb.d_g1); cuda_free(bb.d_beta1);
         cuda_free(bb.d_g2); cuda_free(bb.d_beta2);
-        cuda_free(bb.d_dg1); cuda_free(bb.d_dbeta1);
-        cuda_free(bb.d_dg2); cuda_free(bb.d_dbeta2);
     }
     block_bufs.clear();
     cuda_free(d_g_final); cuda_free(d_beta_final);
-    cuda_free(d_dg_final); cuda_free(d_dbeta_final);
     cuda_free(d_W_lm); cuda_free(d_b_lm);
-    cuda_free(d_dW_lm); cuda_free(d_db_lm);
+    // [DP] Gradientes: os d_d* sao fatias do pool; libera apenas o pool.
+    if (d_grads_pool != nullptr) {
+        CUDA_CHECK(cudaFree(d_grads_pool));
+        d_grads_pool = nullptr;
+    }
+    grads_pool_elems = 0;
+    d_d_emb = d_d_pos = nullptr;
+    d_dg_final = d_dbeta_final = nullptr;
+    d_dW_lm = d_db_lm = nullptr;
     // Libera tambem as ativacoes (inclui os buffers [P3]) para nao vazar VRAM
     // no destrutor nem ao realocar o modelo.
     free_activations();
@@ -1921,28 +1979,19 @@ void CudaModelBuffers::free_all() {
     bytes_saved = 0; bytes_workspace = 0;
     saved_s = 0; backward_ready = false;
     vocab = dim = layers = max_seq = ff_dim = 0;
+    if (device_id >= 0 && device_id != prev_dev && prev_dev >= 0) {
+        cudaSetDevice(prev_dev);
+    }
+    device_id = -1;
 }
 
 // Zerar todos os gradientes na device (prepara [P9]).
 void CudaModelBuffers::zero_grads_device() {
-    auto memset0 = [](float* ptr, size_t n) {
-        if (ptr != nullptr) CUDA_CHECK(cudaMemset(ptr, 0, n * sizeof(float)));
-    };
-    memset0(d_d_emb, (size_t)vocab * dim);
-    memset0(d_d_pos, (size_t)max_seq * dim);
-    for (auto& bb : block_bufs) {
-        const int d = dim, ff = bb.ff_dim;
-        memset0(bb.d_dWq, (size_t)d * d); memset0(bb.d_dbq, d);
-        memset0(bb.d_dWk, (size_t)d * d); memset0(bb.d_dbk, d);
-        memset0(bb.d_dWv, (size_t)d * d); memset0(bb.d_dbv, d);
-        memset0(bb.d_dWo, (size_t)d * d); memset0(bb.d_dbo, d);
-        memset0(bb.d_dW1, (size_t)ff * d); memset0(bb.d_db1, ff);
-        memset0(bb.d_dW2, (size_t)d * ff); memset0(bb.d_db2, d);
-        memset0(bb.d_dg1, d); memset0(bb.d_dbeta1, d);
-        memset0(bb.d_dg2, d); memset0(bb.d_dbeta2, d);
+    // [DP] Pool contiguo: um unico memset cobre exatamente os mesmos tensores.
+    if (d_grads_pool != nullptr && grads_pool_elems > 0) {
+        CUDA_CHECK(cudaMemset(d_grads_pool, 0,
+                              grads_pool_elems * sizeof(float)));
     }
-    memset0(d_dg_final, dim); memset0(d_dbeta_final, dim);
-    memset0(d_dW_lm, (size_t)dim * vocab); memset0(d_db_lm, vocab);
     CUDA_CHECK(cudaDeviceSynchronize());
 }
 
@@ -5222,6 +5271,150 @@ std::vector<std::vector<int>> load_data(const std::string& path,
 }
 
 // ============================================================================
+// [DP] All-reduce de gradientes para treino em 2 GPUs (sem NCCL)
+// ============================================================================
+// Soma os pools contiguos de gradientes das duas GPUs (cada GPU ja aplicou a
+// escala 1/bs_global no backward) e deixa a soma identica em ambas antes do
+// sgd_step. Caminho preferido: P2P via cudaMemcpyPeerAsync quando
+// cudaDeviceCanAccessPeer permite; fallback: staging em memoria pinned no
+// host. O tempo de cada passo e medido em executar().
+#ifdef __CUDACC__
+__global__ void ar_add_kernel(float* __restrict__ a,
+                              const float* __restrict__ b, size_t n) {
+    size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t stride = (size_t)gridDim.x * blockDim.x;
+    for (; i < n; i += stride) a[i] += b[i];
+}
+
+struct AllReduceDP {
+    bool p2p = false;
+    size_t bytes = 0;
+    float* p0 = nullptr;   // staging device 0 (P2P)
+    float* p1 = nullptr;   // staging device 1 (P2P)
+    float* h0 = nullptr;   // staging pinned host (fallback)
+    float* h1 = nullptr;
+    cudaStream_t s0 = nullptr;
+    cudaStream_t s1 = nullptr;
+
+    AllReduceDP() = default;
+    ~AllReduceDP() { liberar(); }
+    AllReduceDP(const AllReduceDP&) = delete;
+    AllReduceDP& operator=(const AllReduceDP&) = delete;
+
+    static bool habilitar_peer(int dev, int peer) {
+        int can = 0;
+        cudaSetDevice(dev);
+        cudaError_t e = cudaDeviceCanAccessPeer(&can, dev, peer);
+        if (e != cudaSuccess) {
+            cudaGetLastError();
+            return false;
+        }
+        if (!can) return false;
+        e = cudaDeviceEnablePeerAccess(peer, 0);
+        if (e != cudaSuccess && e != cudaErrorPeerAccessAlreadyEnabled) {
+            cudaGetLastError();
+            return false;
+        }
+        cudaGetLastError();
+        return true;
+    }
+
+    bool inicializar(size_t n_elems) {
+        bytes = n_elems * sizeof(float);
+        const bool can01 = habilitar_peer(0, 1);
+        const bool can10 = habilitar_peer(1, 0);
+        p2p = can01 && can10;
+
+        CUDA_CHECK(cudaSetDevice(0));
+        CUDA_CHECK(cudaStreamCreate(&s0));
+        CUDA_CHECK(cudaSetDevice(1));
+        CUDA_CHECK(cudaStreamCreate(&s1));
+
+        if (p2p) {
+            CUDA_CHECK(cudaSetDevice(0));
+            CUDA_CHECK(cudaMalloc(&p0, bytes));
+            CUDA_CHECK(cudaMemset(p0, 0, bytes));
+            CUDA_CHECK(cudaSetDevice(1));
+            CUDA_CHECK(cudaMalloc(&p1, bytes));
+            CUDA_CHECK(cudaMemset(p1, 0, bytes));
+        } else {
+            CUDA_CHECK(cudaHostAlloc(&h0, bytes, cudaHostAllocDefault));
+            CUDA_CHECK(cudaHostAlloc(&h1, bytes, cudaHostAllocDefault));
+        }
+        CUDA_CHECK(cudaSetDevice(0));
+        return true;
+    }
+
+    // Pre-condicao: compute das duas GPUs ja sincronizado; o tempo medido
+    // cobre apenas copias + soma do all-reduce.
+    double executar(float* g0, float* g1, size_t n_elems) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const int block = 256;
+        const int grid = static_cast<int>((n_elems + block - 1) / block);
+        if (p2p) {
+            // Fase 1: troca simultanea dos pools via P2P para staging peer.
+            CUDA_CHECK(cudaSetDevice(0));
+            CUDA_CHECK(cudaMemcpyPeerAsync(p0, 0, g1, 1, bytes, s0));
+            CUDA_CHECK(cudaSetDevice(1));
+            CUDA_CHECK(cudaMemcpyPeerAsync(p1, 1, g0, 0, bytes, s1));
+            CUDA_CHECK(cudaSetDevice(0));
+            CUDA_CHECK(cudaStreamSynchronize(s0));
+            CUDA_CHECK(cudaSetDevice(1));
+            CUDA_CHECK(cudaStreamSynchronize(s1));
+            // Fase 2: soma local g += peer em cada GPU.
+            CUDA_CHECK(cudaSetDevice(0));
+            ar_add_kernel<<<grid, block, 0, s0>>>(g0, p0, n_elems);
+            CUDA_CHECK(cudaGetLastError());
+            CUDA_CHECK(cudaSetDevice(1));
+            ar_add_kernel<<<grid, block, 0, s1>>>(g1, p1, n_elems);
+            CUDA_CHECK(cudaGetLastError());
+            CUDA_CHECK(cudaSetDevice(0));
+            CUDA_CHECK(cudaStreamSynchronize(s0));
+            CUDA_CHECK(cudaSetDevice(1));
+            CUDA_CHECK(cudaStreamSynchronize(s1));
+        } else {
+            // Fallback host: D2H das duas GPUs, soma no host, H2D da soma.
+            CUDA_CHECK(cudaSetDevice(0));
+            CUDA_CHECK(cudaMemcpyAsync(h0, g0, bytes,
+                                       cudaMemcpyDeviceToHost, s0));
+            CUDA_CHECK(cudaSetDevice(1));
+            CUDA_CHECK(cudaMemcpyAsync(h1, g1, bytes,
+                                       cudaMemcpyDeviceToHost, s1));
+            CUDA_CHECK(cudaSetDevice(0));
+            CUDA_CHECK(cudaStreamSynchronize(s0));
+            CUDA_CHECK(cudaSetDevice(1));
+            CUDA_CHECK(cudaStreamSynchronize(s1));
+            for (size_t i = 0; i < n_elems; ++i) h0[i] += h1[i];
+            CUDA_CHECK(cudaSetDevice(0));
+            CUDA_CHECK(cudaMemcpyAsync(g0, h0, bytes,
+                                       cudaMemcpyHostToDevice, s0));
+            CUDA_CHECK(cudaSetDevice(1));
+            CUDA_CHECK(cudaMemcpyAsync(g1, h0, bytes,
+                                       cudaMemcpyHostToDevice, s1));
+            CUDA_CHECK(cudaSetDevice(0));
+            CUDA_CHECK(cudaStreamSynchronize(s0));
+            CUDA_CHECK(cudaSetDevice(1));
+            CUDA_CHECK(cudaStreamSynchronize(s1));
+        }
+        CUDA_CHECK(cudaSetDevice(0));
+        const auto t1 = std::chrono::steady_clock::now();
+        return std::chrono::duration<double, std::milli>(t1 - t0).count();
+    }
+
+    void liberar() {
+        if (s0 != nullptr) { cudaSetDevice(0); cudaStreamDestroy(s0); s0 = nullptr; }
+        if (s1 != nullptr) { cudaSetDevice(1); cudaStreamDestroy(s1); s1 = nullptr; }
+        if (p0 != nullptr) { cudaSetDevice(0); cudaFree(p0); p0 = nullptr; }
+        if (p1 != nullptr) { cudaSetDevice(1); cudaFree(p1); p1 = nullptr; }
+        if (h0 != nullptr) { cudaFreeHost(h0); h0 = nullptr; }
+        if (h1 != nullptr) { cudaFreeHost(h1); h1 = nullptr; }
+        cudaGetLastError();
+        cudaSetDevice(0);
+    }
+};
+#endif  // __CUDACC__
+
+// ============================================================================
 // Estado de treino, retomada e rotacao de checkpoints
 // ============================================================================
 
@@ -5229,6 +5422,7 @@ struct EstadoTreino {
     int versao = 1;
     int epoca = 1;
     int max_seq = 0;
+    int gpus = 1;                   // GPUs usadas no treino (default 1)
     unsigned seed = 42;
     std::uint64_t pos_global = 0;   // linhas consumidas na epoca atual
     std::uint64_t total_linhas = 0;
@@ -5244,6 +5438,7 @@ static bool salvar_estado(const std::string& path, const EstadoTreino& e) {
     j["versao"] = e.versao;
     j["epoca"] = e.epoca;
     j["max_seq"] = e.max_seq;
+    j["gpus"] = e.gpus;
     j["seed"] = e.seed;
     j["pos_global"] = e.pos_global;
     j["total_linhas"] = e.total_linhas;
@@ -5276,6 +5471,7 @@ static bool carregar_estado(const std::string& path, EstadoTreino& e) {
     e.versao = j.value("versao", 1);
     e.epoca = j.value("epoca", 1);
     e.max_seq = j.value("max_seq", 0);
+    e.gpus = j.value("gpus", 1);  // estados antigos (sem campo) = 1 GPU
     e.seed = j.value("seed", 42u);
     e.pos_global = j.value("pos_global", 0ull);
     e.total_linhas = j.value("total_linhas", 0ull);
@@ -5340,6 +5536,8 @@ int main(int argc, char** argv) {
     float lr = 1e-3f;
     bool eval_only = false;
     bool eval_cpu = false;
+    int gpus = 1;  // treino: 1 (padrao) ou 2 (data parallel)
+    bool gpus_explicit = false;
     bool pesos_explicit = false;
     std::string save_pesos_path;
     std::string init_pesos_path;
@@ -5361,6 +5559,10 @@ int main(int argc, char** argv) {
         }
         if (a == "--save-every" && i + 1 >= argc) {
             std::cerr << "ERRO: --save-every exige um numero de tokens." << std::endl;
+            return 2;
+        }
+        if (a == "--gpus" && i + 1 >= argc) {
+            std::cerr << "ERRO: --gpus exige 1 ou 2." << std::endl;
             return 2;
         }
         if (a == "--save-every" && i + 1 < argc) {
@@ -5407,6 +5609,10 @@ int main(int argc, char** argv) {
             seed = static_cast<unsigned>(std::stoul(argv[++i]));
         }
         else if (a == "--state" && i + 1 < argc) estado_path = argv[++i];
+        else if (a == "--gpus" && i + 1 < argc) {
+            gpus = std::stoi(argv[++i]);
+            gpus_explicit = true;
+        }
         else if (a == "--retomar") retomar = true;
         else if (a == "--gates-only") gates_only = true;
         else if (a == "--eval-only" || a == "--avaliar") eval_only = true;
@@ -5422,6 +5628,42 @@ int main(int argc, char** argv) {
         std::cerr << "ERRO: --dim (" << dim << ") nao e divisivel por --heads ("
                   << heads << ")." << std::endl;
         return 2;
+    }
+    if (gpus != 1 && gpus != 2) {
+        std::cerr << "ERRO: --gpus deve ser 1 ou 2 (recebido " << gpus << ")."
+                  << std::endl;
+        return 2;
+    }
+    if (!eval_only && gpus > 1 && (batch <= 0 || batch % gpus != 0)) {
+        std::cerr << "ERRO: --gpus " << gpus
+                  << " exige --batch global divisivel por " << gpus
+                  << " (recebido " << batch << ")." << std::endl;
+        return 2;
+    }
+#ifndef __CUDACC__
+    if (!eval_only && gpus > 1) {
+        std::cerr << "ERRO: --gpus " << gpus
+                  << " exige build CUDA (nvcc)." << std::endl;
+        return 2;
+    }
+#else
+    if (!eval_only && gpus > 1) {
+        int count = 0;
+        cudaError_t err = cudaGetDeviceCount(&count);
+        if (err != cudaSuccess) {
+            cudaGetLastError();
+            count = 0;
+        }
+        if (count < gpus) {
+            std::cerr << "ERRO: --gpus " << gpus << " solicitado, mas ha "
+                      << count << " GPU(s) visivel(is)." << std::endl;
+            return 1;
+        }
+    }
+#endif
+    if (eval_only && gpus_explicit && gpus != 1) {
+        std::cerr << "AVISO: --gpus ignorado em --eval-only (avaliacao usa "
+                     "ate 2 GPUs visiveis)." << std::endl;
     }
 
     if (save_every > 0 && !eval_only && save_pesos_path.empty() &&
@@ -5757,9 +5999,15 @@ int main(int argc, char** argv) {
         retomando = true;
         std::cout << "[retomar] estado=" << estado_path << " epoca=" << est.epoca
                   << " pos=" << est.pos_global << " gtok=" << est.gtok
-                  << " step=" << est.step
+                  << " step=" << est.step << " gpus_estado=" << est.gpus
+                  << " gpus_atual=" << gpus
                   << " ckpt=" << (est.checkpoint.empty() ? "-" : est.checkpoint)
                   << "\n";
+        if (est.gpus != gpus) {
+            std::cout << "[retomar] AVISO: estado salvo com " << est.gpus
+                      << " GPU(s); treino atual com " << gpus << " GPU(s)."
+                      << std::endl;
+        }
     }
 
     if (!init_pesos_path.empty()) {
@@ -5871,6 +6119,47 @@ int main(int argc, char** argv) {
 #endif
     }
 
+#ifdef __CUDACC__
+    // ------------------------------------------------------------------
+    // [DP] Setup do data parallel em 2 GPUs: replica o modelo na GPU 1 e
+    // prepara o all-reduce no pool contiguo de gradientes. O modo 1 GPU
+    // (padrao) nao instancia nada disso e permanece identico.
+    // ------------------------------------------------------------------
+    std::unique_ptr<CudaContext> cuda_ctx2;
+    std::unique_ptr<CudaModelBuffers> buffers2;
+    std::unique_ptr<AllReduceDP> allreduce_dp;
+    if (gpus == 2) {
+        // A GPU 0 e a replica canonica (ja passou pelos gates P2-P9); a GPU 1
+        // recebe uma copia exata dos pesos atuais da GPU 0.
+        CUDA_CHECK(cudaSetDevice(cuda_ctx.device_id));
+        CUDA_CHECK(cudaDeviceSynchronize());
+        Model pesos_sync = model;
+        buffers.download_weights(pesos_sync);
+
+        cuda_ctx2 = std::make_unique<CudaContext>(1);
+        buffers2 = std::make_unique<CudaModelBuffers>();
+        buffers2->allocate(model);
+        buffers2->upload_weights(pesos_sync);
+        CUDA_CHECK(cudaSetDevice(cuda_ctx.device_id));
+
+        allreduce_dp = std::make_unique<AllReduceDP>();
+        allreduce_dp->inicializar(buffers.grads_pool_elems);
+
+        // Semantica A: --batch e o tamanho efetivo GLOBAL do lote (nao dobra).
+        // Cada GPU processa uma fracao do lote e escala por 1/bs_global; o
+        // all-reduce soma os gradientes parciais antes do sgd_step unico.
+        const int batch_global = std::max(1, batch);
+        std::cout << "[dp] Data parallel em 2 GPUs: batch global=" << batch_global
+                  << " (" << (batch_global / 2) << " seqs/GPU, batch efetivo "
+                     "inalterado)\n";
+        std::cout << "[dp] all-reduce de gradientes: "
+                  << (allreduce_dp->p2p
+                          ? "P2P (cudaMemcpyPeerAsync)"
+                          : "HOST (staging pinned, fallback sem peer access)")
+                  << " | bytes/GPU=" << allreduce_dp->bytes << "\n";
+    }
+#endif
+
     // ------------------------------------------------------------------
     // Fonte de sequencias: shards pretokenizados ou texto em RAM (legado)
     // ------------------------------------------------------------------
@@ -5937,6 +6226,7 @@ int main(int argc, char** argv) {
         EstadoTreino atual;
         atual.epoca = ep;
         atual.max_seq = max_seq;
+        atual.gpus = gpus;
         atual.seed = seed;
         atual.pos_global = fonte.pos_global();
         atual.total_linhas = fonte.total_linhas();
@@ -5964,6 +6254,11 @@ int main(int argc, char** argv) {
         return true;
     };
 
+#ifdef __CUDACC__
+    double ar_total_ms = 0.0;
+    double ar_max_ms = 0.0;
+    long ar_steps = 0;
+#endif
     int ultima_epoca = epoca_inicial - 1;
     for (int ep = epoca_inicial; ep <= epochs && gtok < max_tokens; ++ep) {
         fonte.inicio_epoca(ep);
@@ -5987,6 +6282,11 @@ int main(int argc, char** argv) {
         float eloss = 0;
         int cnt = 0;
         int next_print = 100;
+#ifdef __CUDACC__
+        double ar_epoch_ms = 0.0;
+        double ar_epoch_max_ms = 0.0;
+        long ar_steps_epoch = 0;
+#endif
         auto st = std::chrono::steady_clock::now();
         std::vector<std::vector<int>> lote;
 
@@ -6008,15 +6308,80 @@ int main(int argc, char** argv) {
             const float escala = 1.0f / static_cast<float>(bs);
             float loss_lote = 0.0f;
 #ifdef __CUDACC__
-            buffers.zero_grads_device();
-            for (const auto& seq : lote) {
-                const int s = static_cast<int>(seq.size());
-                buffers.allocate_activations(s);
-                buffers.upload_ids(seq);
-                buffers.forward_device(s, cuda_ctx.handle);
-                loss_lote += buffers.loss_backward_device(s, escala,
-                                                          cuda_ctx.handle);
-                gtok += static_cast<long>(seq.size());
+            if (gpus == 2) {
+                // [DP] 2 GPUs: divide o lote global (primeira metade na GPU 0,
+                // segunda na GPU 1), mantendo a escala 1/bs_global em cada
+                // sequencia. O batch efetivo continua sendo bs (nao dobra).
+                CUDA_CHECK(cudaSetDevice(cuda_ctx.device_id));
+                buffers.zero_grads_device();
+                CUDA_CHECK(cudaSetDevice(cuda_ctx2->device_id));
+                buffers2->zero_grads_device();
+
+                const int n_gpu0 = bs / 2 + (bs % 2);
+                float loss_gpu0 = 0.0f, loss_gpu1 = 0.0f;
+                std::thread t_gpu1([&]() {
+                    CUDA_CHECK(cudaSetDevice(cuda_ctx2->device_id));
+                    for (int i = n_gpu0; i < bs; ++i) {
+                        const auto& seq = lote[static_cast<size_t>(i)];
+                        const int s = static_cast<int>(seq.size());
+                        buffers2->allocate_activations(s);
+                        buffers2->upload_ids(seq);
+                        buffers2->forward_device(s, cuda_ctx2->handle);
+                        loss_gpu1 += buffers2->loss_backward_device(
+                            s, escala, cuda_ctx2->handle);
+                    }
+                    CUDA_CHECK(cudaDeviceSynchronize());
+                });
+                CUDA_CHECK(cudaSetDevice(cuda_ctx.device_id));
+                for (int i = 0; i < n_gpu0; ++i) {
+                    const auto& seq = lote[static_cast<size_t>(i)];
+                    const int s = static_cast<int>(seq.size());
+                    buffers.allocate_activations(s);
+                    buffers.upload_ids(seq);
+                    buffers.forward_device(s, cuda_ctx.handle);
+                    loss_gpu0 += buffers.loss_backward_device(
+                        s, escala, cuda_ctx.handle);
+                }
+                t_gpu1.join();
+                CUDA_CHECK(cudaSetDevice(cuda_ctx.device_id));
+                CUDA_CHECK(cudaDeviceSynchronize());
+                loss_lote = loss_gpu0 + loss_gpu1;
+                for (const auto& seq : lote) {
+                    gtok += static_cast<long>(seq.size());
+                }
+
+                // Soma os gradientes parciais das duas GPUs antes do SGD.
+                const double ar_ms = allreduce_dp->executar(
+                    buffers.d_grads_pool, buffers2->d_grads_pool,
+                    buffers.grads_pool_elems);
+                ar_total_ms += ar_ms;
+                ar_epoch_ms += ar_ms;
+                ar_steps++;
+                ar_steps_epoch++;
+                if (ar_ms > ar_max_ms) ar_max_ms = ar_ms;
+                if (ar_ms > ar_epoch_max_ms) ar_epoch_max_ms = ar_ms;
+                std::cout << "  [dp] step=" << (step + 1)
+                          << " all-reduce=" << std::setprecision(3) << ar_ms
+                          << " ms ("
+                          << (allreduce_dp->p2p ? "P2P" : "HOST") << ")\n";
+
+                CUDA_CHECK(cudaSetDevice(cuda_ctx.device_id));
+                buffers.sgd_step_device(lr, cuda_ctx.handle);
+                CUDA_CHECK(cudaSetDevice(cuda_ctx2->device_id));
+                buffers2->sgd_step_device(lr, cuda_ctx2->handle);
+                CUDA_CHECK(cudaSetDevice(cuda_ctx.device_id));
+            } else {
+                // Modo 1 GPU (padrao): caminho original, sem all-reduce.
+                buffers.zero_grads_device();
+                for (const auto& seq : lote) {
+                    const int s = static_cast<int>(seq.size());
+                    buffers.allocate_activations(s);
+                    buffers.upload_ids(seq);
+                    buffers.forward_device(s, cuda_ctx.handle);
+                    loss_lote += buffers.loss_backward_device(s, escala,
+                                                              cuda_ctx.handle);
+                    gtok += static_cast<long>(seq.size());
+                }
             }
 #else
             for (const auto& seq : lote) {
@@ -6027,7 +6392,7 @@ int main(int argc, char** argv) {
             eloss += loss_lote;
             cnt += bs;
 #ifdef __CUDACC__
-            buffers.sgd_step_device(lr, cuda_ctx.handle);
+            if (gpus != 2) buffers.sgd_step_device(lr, cuda_ctx.handle);
 #else
             model.sgd_step(lr);
 #endif
@@ -6057,6 +6422,16 @@ int main(int argc, char** argv) {
         std::cout << "Epoch " << ep << " loss=" << std::setprecision(4)
                   << (cnt ? eloss / cnt : 0.0) << " tok=" << gtok << " "
                   << secs << "s\n";
+#ifdef __CUDACC__
+        if (gpus == 2 && ar_steps_epoch > 0) {
+            std::cout << "  [dp] epoch " << ep << " all-reduce: avg="
+                      << std::setprecision(3)
+                      << (ar_epoch_ms / static_cast<double>(ar_steps_epoch))
+                      << " ms max=" << ar_epoch_max_ms << " ms passos="
+                      << ar_steps_epoch << " caminho="
+                      << (allreduce_dp->p2p ? "P2P" : "HOST") << "\n";
+        }
+#endif
 
         // Fim de epoca: estado consistente mesmo sem checkpoint periodico.
         if (gtok < max_tokens) {
@@ -6074,6 +6449,16 @@ int main(int argc, char** argv) {
     if (gtok > 0) {
         if (!salvar_checkpoint(std::max(1, ultima_epoca))) return 1;
     }
+
+#ifdef __CUDACC__
+    if (gpus == 2 && ar_steps > 0) {
+        std::cout << "[dp] all-reduce total: avg=" << std::setprecision(3)
+                  << (ar_total_ms / static_cast<double>(ar_steps))
+                  << " ms max=" << ar_max_ms << " ms passos=" << ar_steps
+                  << " caminho=" << (allreduce_dp->p2p ? "P2P" : "HOST")
+                  << "\n";
+    }
+#endif
 
     std::cout << "\n=== Geração ===\n";
     for (const auto& p : {"Oi Natacha", "Como vai", "O que você acha"}) {

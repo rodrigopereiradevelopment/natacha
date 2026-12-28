@@ -78,6 +78,7 @@ Flags novas:
 | `--retomar` | retoma do estado salvo |
 | `--state ARQ` | caminho do estado (default: `DIR/estado.json`) |
 | `--seed N` | semente do shuffle de shards/linhas |
+| `--gpus N` | treino em 1 (default) ou 2 GPUs (data parallel; exige `--batch` divisível por N) |
 | `--gates-only` | roda P2–P9 e sai sem treinar (só build CUDA) |
 
 O trainer confere `sha256(vocab_16k.json)` contra o manifesto; se o vocabulário
@@ -92,6 +93,7 @@ Cada checkpoint grava `estado.json`:
   "versao": 1,
   "epoca": 1,
   "max_seq": 512,
+  "gpus": 1,
   "seed": 42,
   "pos_global": 1621,
   "total_linhas": 4139239,
@@ -102,6 +104,11 @@ Cada checkpoint grava `estado.json`:
   "checkpoint": "ckpts/ckpt_tok000000600234.bin"
 }
 ```
+
+O campo `gpus` grava quantas GPUs foram usadas no treino (estados antigos sem o
+campo são lidos como `1`). Ao retomar com um número diferente de GPUs, o log
+mostra `gpus_estado=... gpus_atual=...` e um `AVISO`; o próximo estado gravado
+passa a refletir o treino atual.
 
 `--retomar` carrega esse checkpoint e posiciona o cursor em `pos_global` sem
 decodificar token algum. O shuffle é reproduzível por `(seed, época)`:
@@ -128,6 +135,35 @@ python3 scripts/treino/subir_marcos_hf.py \
 O script envia o primeiro checkpoint que cruzou cada marco (`.bin` + `.json` e,
 quando corresponde, o `estado.json`) e registra em `ckpts/subidos_hf.json` para
 não reenviar.
+
+## Data parallel em 2 GPUs (`--gpus 2`)
+
+O modo padrão continua 1 GPU e usa exatamente o caminho sequencial anterior,
+sem all-reduce. Com `--gpus 2`:
+
+- `--batch` é o tamanho **global/efetivo** do lote (semântica A, o batch não
+  dobra). Para `--gpus 2`, exige-se `--batch` divisível por 2; cada GPU recebe
+  metade das sequências (em lotes parciais de fim de época, a GPU 0 recebe a
+  sequência extra);
+- cada GPU escala o backward por `1/bs_global` e mantém seu modelo e seus
+  gradientes replicados; o otimizador `sgd_step` é aplicado uma vez por lote
+  global, depois do all-reduce;
+- os gradientes de cada GPU vivem em um único pool contíguo (`d_grads_pool`),
+  com os ponteiros dos tensores fatiados por offset; o all-reduce soma o pool
+  inteiro sem pack/unpack e sem alterar os gates P2–P9;
+- o all-reduce usa `cudaMemcpyPeerAsync` quando `cudaDeviceCanAccessPeer`
+  permite nas duas direções; caso contrário, cai para staging em memória pinned
+  no host. O caminho escolhido é impresso uma vez no início e o tempo de cada
+  passo aparece em `[dp] step=... all-reduce=... ms (P2P|HOST)`, com resumo
+  por época e no fim do treino;
+- `estado.json` grava `gpus=2`; retomar um estado salvo com 2 GPUs usando 1 GPU
+  funciona e fica visível no log/estado, sem prometer bit-a-bit (a ordem de
+  soma dos gradientes parciais difere): contadores (`gtok`, `pos_global`,
+  `step`) permanecem iguais e pesos/loss ficam dentro da tolerância float32.
+
+O teste comparativo reproduzível (1 GPU vs 2 GPUs e retomada 2→1 GPU) está em
+`scripts/treino/test_dp_1v2.sh`, que usa `scripts/treino/comparar_natc.py` para
+conferir os pesos tensor a tensor dentro da tolerância float32.
 
 ## Kaggle
 
