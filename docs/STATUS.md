@@ -63,8 +63,8 @@ Fontes: Carolina (wik/leg/jud/uni/soc/pub) 55% + Madras1 real filtrado 45%; `dat
 - `--retomar` lê `estado.json`, carrega o checkpoint indicado e pula direto para a linha salva, sem decodificar token algum; o shuffle de shards/linhas é reproduzível por `(seed, época)`.
 - Verificado: treino contínuo até 41k tokens e treino interrompido em 20k + retomada produzem **o mesmo sha256** de pesos. Para isso o lote é sempre completo — `--max-tokens` é checado só entre lotes.
 - `--gates-only` roda P2–P9 (paridade GPU↔Eigen) e sai com 0 sem treinar; exige build CUDA.
-- `scripts/treino/subir_marcos_hf.py` envia os marcos de 25M/50M tokens para o Hugging Face (token em `HF_TOKEN`, ledger local idempotente, `--loop` para rodar como hook).
-- `scripts/treino/kaggle_piloto_250m.sh` compila com `nvcc`, roda `--gates-only` e então o piloto de 250M com rotação/retomada; se `HF_REPO` estiver definido, sobe os marcos em paralelo.
+- `scripts/treino/subir_marcos_hf.py` envia marcos de tokens (default 270M–400M) para o Hugging Face (token em `HF_TOKEN`, ledger local idempotente, `--loop` para rodar como hook; retorna falha real de upload e o loop tenta de novo).
+- `scripts/treino/kaggle_piloto_250m.sh` compila com `nvcc`, roda `--gates-only` e então o piloto com rotação/retomada em `GPUS=1` (default) ou `GPUS=2` (data parallel), `--state` explícito; se `HF_REPO` estiver definido, sobe os marcos em loop e faz varredura final one-shot.
 
 ### Tokenizer e paridade
 

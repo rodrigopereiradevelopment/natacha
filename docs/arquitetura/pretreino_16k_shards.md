@@ -129,7 +129,8 @@ completo e `--max-tokens` só é checado entre lotes (o excesso é de no máximo
 export HF_TOKEN=hf_...
 python3 scripts/treino/subir_marcos_hf.py \
     --save-dir ckpts --repo-id usuario/natacha-16k \
-    --marcos 25000000,50000000 --private --loop 600
+    --marcos 270000000,280000000,290000000,300000000,325000000,350000000,375000000,400000000 \
+    --private --loop 600
 ```
 
 O script envia o primeiro checkpoint que cruzou cada marco (`.bin` + `.json` e,
@@ -171,15 +172,22 @@ conferir os pesos tensor a tensor dentro da tolerância float32.
 
 1. compila com `nvcc` (`CUDA_ARCH=sm_75` para T4, `sm_60` para P100);
 2. roda `--gates-only` (P2–P9, GPU vs Eigen) e aborta se divergir;
-3. treina 250M tokens com `--save-every 10000000 --keep 3`;
-4. sobe os marcos de 25M/50M se `HF_REPO` estiver definido.
+3. treina com `--save-every 10000000 --keep 3` em 1 GPU (`GPUS=1`, default)
+   ou 2 GPUs (`GPUS=2`, data parallel);
+4. sobe os marcos atingidos (`MARCOS_HF` default:
+   `270000000,280000000,290000000,300000000,325000000,350000000,375000000,400000000`)
+   se `HF_REPO` estiver definido, em loop durante o treino e em uma varredura
+   final one-shot ao terminar.
 
 ```bash
 PRETOK_DIR=/kaggle/input/natacha-pretok-16k \
+GPUS=1 MAX_TOKENS=400000000 \
 HF_REPO=usuario/natacha-16k HF_TOKEN=hf_... \
     bash scripts/treino/kaggle_piloto_250m.sh
 ```
 
 Os shards (2,9 GB) vão como Kaggle Dataset. `OUT_DIR` fica em
-`/kaggle/working/natacha_ckpts`; se a sessão cair, rodar de novo retoma pelo
-`estado.json` (`RETOMAR=1`, default).
+`/kaggle/working/natacha_ckpts`; `STATE` (default `$OUT_DIR/estado.json`) é
+passado explicitamente via `--state`. Se a sessão cair, rodar de novo retoma
+pelo estado (`RETOMAR=1`, default), inclusive trocando `GPUS=1`/`GPUS=2` com o
+checkpoint oficial de 260M (`ckpt_tok000260001328.bin`).

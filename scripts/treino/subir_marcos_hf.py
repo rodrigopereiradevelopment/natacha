@@ -23,11 +23,12 @@ Uso:
   export HF_TOKEN=hf_...
   python3 scripts/treino/subir_marcos_hf.py \\
       --save-dir ckpts --repo-id usuario/natacha-16k \\
-      --marcos 25000000,50000000 --private
+      --marcos 270000000,280000000,290000000,300000000,325000000,350000000,375000000,400000000 \\
+      --private
 
   # como hook, rodando a cada 10 min enquanto o treino grava checkpoints:
   python3 scripts/treino/subir_marcos_hf.py --save-dir ckpts \\
-      --repo-id usuario/natacha-16k --marcos 25000000,50000000 --loop 600
+      --repo-id usuario/natacha-16k --loop 600
 """
 from __future__ import annotations
 
@@ -121,6 +122,7 @@ def processar(args, api, token: str) -> int:
         return 0
 
     enviados = 0
+    falhas = 0
     if not args.dry_run:
         try:
             api.create_repo(repo_id=args.repo_id, token=token,
@@ -187,12 +189,15 @@ def processar(args, api, token: str) -> int:
                 print(f"[hf]   ok {path_repo}", flush=True)
             except Exception as e:  # noqa: BLE001
                 ok = False
+                falhas += 1
                 print(f"[hf]   ERRO {a.name}: {e}", file=sys.stderr, flush=True)
         if ok:
             ledger["marcos"][chave] = registro
             gravar_ledger(ledger_path, ledger)
             enviados += 1
-    return 0 if enviados >= 0 else 1
+    if enviados or falhas:
+        print(f"[hf] ciclo: {enviados} marco(s) enviado(s), {falhas} falha(s) de upload", flush=True)
+    return 1 if falhas else 0
 
 
 def main() -> int:
@@ -202,7 +207,9 @@ def main() -> int:
                     help="pasta com ckpt_tok*.bin (a mesma do treino)")
     ap.add_argument("--repo-id", required=True,
                     help="repo do Hugging Face, ex.: usuario/natacha-16k")
-    ap.add_argument("--marcos", default="25000000,50000000",
+    ap.add_argument("--marcos",
+                    default="270000000,280000000,290000000,300000000,"
+                            "325000000,350000000,375000000,400000000",
                     help="tokens dos marcos, separados por virgula")
     ap.add_argument("--path-in-repo", default="checkpoints")
     ap.add_argument("--ledger", default="",
@@ -242,7 +249,8 @@ def main() -> int:
         while True:
             rc = processar(args, api, token)
             if rc != 0:
-                return rc
+                print(f"[hf] ciclo com falha (rc={rc}); tentando de novo em "
+                      f"{args.loop}s", file=sys.stderr, flush=True)
             time.sleep(args.loop)
     except KeyboardInterrupt:
         print("\n[hf] encerrado.", flush=True)
