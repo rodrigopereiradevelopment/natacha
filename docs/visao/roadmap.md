@@ -3,8 +3,8 @@ ROADMAP — PROJETO NATACHA
 "Neurônio por neurônio, até o infinito."
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 3.3 | Data: Dezembro/2026
-Documentos canônicos relacionados: REQUISITOS.md v3.2, ARQUITETURA.md v2.3, GLOSSARIO.md v2.2, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, PLANO_50K_TOKENS.md, REFERENCIAS.md v1.0
+Versão: 3.4 | Data: Dezembro/2026
+Documentos canônicos relacionados: REQUISITOS.md v3.2, ARQUITETURA.md v2.4, GLOSSARIO.md v2.3, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, PLANO_50K_TOKENS.md, REFERENCIAS.md v1.0
 
 ---
 
@@ -205,8 +205,8 @@ Objetivo: treinar o núcleo proprietário da Natacha, seu "alma e voz", com 10M 
 ✅ Data parallel em 2 GPUs (`--gpus 2`, batch global 8): ganho de velocidade medido ~1,8x (qualidade não validada; bloco 270M→280M em 19 min contra ~36 min por bloco em 1 GPU)
 ✅ Retomada por `estado.json` (bit-a-bit em 1 GPU; 2→1 GPU dentro da tolerância float32), checkpoints NATC v1 de 335.059.080 bytes a cada 10M tokens com rotação `--keep 3`
 ✅ Piloto no Kaggle (`kaggle_piloto_250m.sh`) com `GPUS=1|2`, `STATE` explícito, gates P2–P9 e upload de marcos 270M–400M ao Hugging Face
-🚧 Pré-treino 16k em andamento: retomado do checkpoint oficial de 260M (`ckpt_tok000260001328.bin` + `estado.json`) rumo a 400M
-☐ Qualidade de geração: ainda incoerente; loss do bloco 270M–280M e holdout de 270M/280M (`--eval-only`) ainda precisam ser registrados para provar que o ganho de velocidade não piorou o modelo
+✅ Sessão 260M→400M executada no Kaggle (`GPUS=2`, retomada de `ckpt_tok000260001328.bin` + `estado.json`): 17.260 s (~4h47m40s; ~20,5 min/10M em média), checkpoint de 400M (`ckpt_tok000400002410.bin`) e `final.bin`, sem quedas no log
+🚧 Qualidade de geração: ainda incoerente; loss de treino do bloco 270M–280M registrada (média ~6,656; faixa 6,621–6,673; sem melhora sustentada), mas o holdout de 270M/280M/400M (`--eval-only`) ainda precisa ser medido para provar que o ganho de velocidade não piorou o modelo
 ☐ Carregamento eficiente e inferência local com o vocabulário 16k (o chat já aceita o BPE 16k via `--vocab`, mas a qualidade segue limitada)
 ☐ Janela Rede: integração com APIs externas (GPT, Gemini, Google Search) via RAG para conhecimento enciclopédico pesado — a Natacha consulta, mas formula com a própria voz
 
@@ -456,9 +456,10 @@ Nota: o calendário é aspiracional. A faculdade tem prioridade (ver 6.2).
 Nota de execução (Dezembro/2026): as Fases 5 e 6 foram concluídas **antes** do
 calendário original — a Fase 5 com a atenção validada e a Fase 6 como pipeline
 completo (treino + NATC v1 + chat). A Fase 7 está em andamento desde o fim de
-2026 com o pré-treino 16k (~41,9M parâmetros) em CUDA/Kaggle, retomado de 260M
-rumo a 400M; a qualidade de geração ainda não foi concluída. CUDA e data
-parallel em 2 GPUs foram antecipados da Fase 8 para viabilizar essa escala.
+2026 com o pré-treino 16k (~41,9M parâmetros) em CUDA/Kaggle, que rodou de 260M
+a 400M em 2 GPUs; a qualidade de geração ainda não foi concluída (holdout
+pendente). CUDA e data parallel em 2 GPUs foram antecipados da Fase 8 para
+viabilizar essa escala.
 
 6.2 Semanal
 
@@ -484,20 +485,20 @@ Total: ~2 dias por semana dedicados ao projeto.
 · ✅ Fase 6 fechada como pipeline — modelo completo, treino, `--init-pesos`, checkpoints atômicos e inferência via `chat_cli`/`natacha_chat`
 · ✅ Chat de terminal em C++17 com leitura direta NATC v1, BPE v2, banner e validação de entrada (também aceita BPE 16k via `--vocab`)
 · ✅ Infraestrutura da Fase 7: BPE 16k (paridade 99,998%), corpus mix de ~1,5B tokens, 23 shards uint16 (1.507.557.666 tokens), trainer CUDA v2 com gates P2–P9, avaliação holdout na GPU, data parallel 2 GPUs e retomada por `estado.json`
-· ✅ Piloto no Kaggle com `GPUS=1|2`, marcos de 270M–400M no Hugging Face e retomada oficial de 260M
+· ✅ Piloto no Kaggle com `GPUS=1|2`, marcos de 270M–400M no Hugging Face e retomada oficial de 260M; sessão 260M→400M concluída em 2 GPUs (17.260 s), com checkpoint de 400M e `final.bin`
 · ✅ Félix documentado (implementação pendente)
 · ✅ Casa documentada (implementação pendente)
 
 7.2 O que está em andamento
 
-· 🚧 Pré-treino 16k (Fase 7): em execução em CUDA/Kaggle, retomado de 260M (`ckpt_tok000260001328.bin` + `estado.json`) rumo a 400M, com marcos de 270M–400M no HF.
-· 🚧 Em 2 GPUs (`--gpus 2`, batch global 8, gates inalterados), o bloco 270M→280M levou 19 min contra ~36 min por bloco em 1 GPU (240M→250M em 2.128 s; 250M→260M ~36 min; 260M→270M <20 min): ganho de velocidade medido de ~1,8x, compatível com o teste isolado (1,75x–1,85x) — **qualidade não validada**. O primeiro bloco em 2 GPUs teve custo de partida de ~40–43 min (compilação `nvcc`, gates P2–P9, download/carga do checkpoint).
-· 🚧 Qualidade: as respostas ainda são incoerentes; a loss do bloco 270M–280M e o holdout de 270M/280M (`--eval-only`) ainda precisam ser registrados para provar que o ganho de velocidade não piorou o modelo.
-· 🚧 Cota: **projeção (não é medição)** — com 19 min/10M, os 120M restantes até 400M dão ~4h de relógio (sem contar partidas/quedas), dentro da cota de 30h/semana do Kaggle.
+· 🚧 Pré-treino 16k (Fase 7): a sessão retomada de 260M (`ckpt_tok000260001328.bin` + `estado.json`) foi executada até 400M em CUDA/Kaggle, com checkpoint de 400M (`ckpt_tok000400002410.bin`), `final.bin`, rotação local com 380M/390M/400M e marcos de 270M–400M no HF.
+· 🚧 Em 2 GPUs (`--gpus 2`, batch global 8, gates inalterados), o bloco 270M→280M levou 19 min contra ~36 min por bloco em 1 GPU (240M→250M em 2.128 s; 250M→260M ~36 min; 260M→270M <20 min): ganho de velocidade medido de ~1,8x, compatível com o teste isolado (1,75x–1,85x) — **qualidade não validada**. A sessão completa 260M→400M (140.001.082 tokens) levou 17.260 s (~4h47m40s; ~20,5 min/10M em média), sem quedas/reinícios no log; all-reduce P2P avg 35,8 ms (max 36,3 ms) em 47.863 passos. O primeiro bloco em 2 GPUs teve custo de partida de ~40–43 min (compilação `nvcc`, gates P2–P9, download/carga do checkpoint).
+· 🚧 Qualidade: as respostas ainda são incoerentes; a loss de treino do bloco 270M–280M foi registrada (média ~6,656; faixa 6,621–6,673; 260M–270M ~6,601; 400M 6,656), sem melhora sustentada. O holdout de 270M/280M/400M (`--eval-only`) ainda precisa ser medido para provar que o ganho de velocidade não piorou o modelo.
+· ✅ Cota: a sessão consumiu 17.260 s de treino (~4h47m40s) para 140M tokens, dentro da cota de 30h/semana do Kaggle; não é mais projeção.
 
 7.3 Próximo passo imediato
 
-Foco atual: concluir o pré-treino 16k até 400M, registrar a loss do bloco 270M–280M e medir o holdout de 270M e 280M com `--eval-only`; em seguida avaliar a qualidade de geração. A Fase 6 (pipeline) está fechada; a Fase 7 (SLM de 10M–50M parâmetros) está em andamento.
+Foco atual: medir o holdout de 270M, 280M e 400M com `--eval-only` e avaliar a qualidade de geração, que segue incoerente. A Fase 6 (pipeline) está fechada; a Fase 7 (SLM de 10M–50M parâmetros) está em andamento.
 
 Meta paralela: manter a validação de qualidade em `--eval-only` a cada marco e preservar os marcos de 270M–400M no Hugging Face (rotação local mantém apenas os 3 últimos).
 
@@ -531,8 +532,8 @@ Nota: esta seção existe apenas para preservar a rastreabilidade de longo prazo
 9.1 Documentos internos do projeto
 
 · REQUISITOS.md v3.2 — todos os RFs e RNFs referenciados nas trilhas
-· ARQUITETURA.md v2.3 — Seção 3 (Trilha Neural completa)
-· GLOSSARIO.md v2.2 — termos técnicos
+· ARQUITETURA.md v2.4 — Seção 3 (Trilha Neural completa)
+· GLOSSARIO.md v2.3 — termos técnicos
 · CASA.md v2.1 — Fase D
 · FELIX.md v2.2 — Fase C + Fase Reservada
 · QUANTUM_THEORY.md v2.1 — Fase 9
@@ -566,6 +567,7 @@ Versão 3.0 | Outubro/2026
 3.1 Novembro/2026 Revisão de estado: Fase 3 concluída (corpus v39, 10,7M tokens, 72.075 palavras, 64d), Fase 4 concluída (4.1 forward pass + 4.2 BPTT, perplexidade 884,5 → 176,7) e Fase 5 concluída (Self-Attention, MHA, LayerNorm e FeedForward com backward validado por gradiente numérico). Estado Atual: Fase 6 em andamento — bloco Transformer validado por overfit; falta o modelo completo.
 3.2 Dezembro/2026 Fechamento da Fase 6 como pipeline: modelo completo (posicional, cabeça de saída e treino), formato NATC v1, `--init-pesos`, checkpoints atômicos com `--save-every`, chat de terminal reescrito (`chat_cli.cpp` / `natacha_chat`) com BPE v2 e validação de entrada. Geração ainda incoerente (Fase 7). Paralelismo CPU adiado por teto térmico de 83,0 °C (`high = 85,0 °C`).
 3.3 Dezembro/2026 Fase 7 em andamento: BPE 16k, corpus mix de ~1,5B tokens em 23 shards uint16, trainer CUDA v2 (512d/8L, ~41,9M parâmetros), gates P2–P9, avaliação holdout GPU, data parallel 2 GPUs (ganho de velocidade medido ~1,8x, qualidade não validada: bloco 270M→280M em 19 min vs ~36 min em 1 GPU), retomada oficial de 260M rumo a 400M no Kaggle e marcos de 270M–400M no Hugging Face. Qualidade de geração ainda pendente (loss 270M–280M e holdout 270M/280M a registrar).
+3.4 Dezembro/2026 Sessão 260M→400M concluída no Kaggle em 2 GPUs: 140.001.082 tokens em 17.260 s (~4h47m40s; ~20,5 min/10M em média; all-reduce P2P avg 35,8 ms em 47.863 passos), checkpoint de 400M (`ckpt_tok000400002410.bin`) e `final.bin` salvos, rotação local com 380M/390M/400M. Loss de treino do bloco 270M–280M registrada (média ~6,656; faixa 6,621–6,673; sem melhora sustentada; 400M em 6,656). Qualidade de geração continua incoerente; holdout de 270M/280M/400M com `--eval-only` ainda pendente.
 
 "Neurônio por neurônio, até o infinito."
 

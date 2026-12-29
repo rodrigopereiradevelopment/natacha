@@ -180,24 +180,34 @@ Tempos medidos (relógio, por bloco de 10M tokens):
 | 250M → 260M | 1 GPU | ~36 min |
 | 260M → 270M | 2 GPUs (`--gpus 2`) | menos de 20 min |
 | 270M → 280M | 2 GPUs | 19 min |
+| 260M → 400M (140M tokens) | 2 GPUs | 17.260 s (~4h47m40s; ~20,5 min/10M em média) |
 
 Ganho de velocidade medido: **~1,8x**, batendo com o teste isolado
-(1,75x–1,85x). **Qualidade não validada** até registrar o loss de 270M–280M e o
-holdout de 270M/280M com `--eval-only`.
+(1,75x–1,85x). **Qualidade não validada**: o holdout de 270M/280M/400M com
+`--eval-only` ainda não foi medido.
 
 Custo de partida: o primeiro bloco com 2 GPUs levou ~40–43 min adicionais,
 incluindo compilação `nvcc`, gates P2–P9, download do checkpoint e
 carregamento dos pesos. Esse custo entra no tempo de sessão, mas não se repete a
 cada bloco.
 
-**Projeção (não é medição):** com 19 min por 10M, os 120M restantes até 400M dão
-~4h de relógio, sem contar partidas e eventuais quedas. A cota do Kaggle é de
-30h por semana.
+**Sessão completa medida (não é mais projeção):** a retomada de 260M rodou até
+400M em 17.260 s, cobrindo 140.001.082 tokens a ~8.111 tokens/s (~20,5 min por
+10M), sem quedas ou reinícios no log; o all-reduce P2P teve média de 35,8 ms
+(máximo 36,3 ms) em 47.863 passos. O checkpoint de 400M
+(`ckpt_tok000400002410.bin`) e `final.bin` foram salvos, e a rotação local
+manteve 380M, 390M e 400M. A cota do Kaggle é de 30h por semana. O log bruto da
+sessão está em `log360_400.txt` (não versionado).
 
-Qualidade (ainda pendente): os valores de `loss` do bloco 270M–280M precisam
-ser registrados e o holdout de 270M e 280M precisa ser medido com `--eval-only`
-para provar que o ganho de velocidade não piorou o modelo. Sem isso, o registro
-mostra velocidade, não qualidade.
+Qualidade (loss de treino registrada; holdout ainda pendente): o log trouxe a
+loss de treino por lote (`batch=8`) — bloco 260M–270M com média ~6,601 (faixa
+6,580–6,664), bloco 270M–280M com média ~6,656 (faixa 6,621–6,673; último lote
+6,673), bloco 280M–290M com média ~6,677; marcos: 270M 6,621, 280M 6,673, 300M
+6,676, 350M 6,660, 400M 6,656. Não houve melhora sustentada no loss de treino e
+as amostras de geração do fim do log continuam incoerentes. Falta medir o
+holdout de 270M, 280M e 400M com `--eval-only` para provar que o ganho de
+velocidade não piorou o modelo. Sem isso, o registro mostra velocidade e loss
+de treino, não qualidade.
 
 ## Kaggle
 
@@ -226,7 +236,10 @@ pelo estado (`RETOMAR=1`, default), inclusive trocando `GPUS=1`/`GPUS=2` com o
 checkpoint oficial de 260M (`ckpt_tok000260001328.bin` + `estado.json`). Para
 seguir do marco de 260M até 400M, usar `MAX_TOKENS=400000000`.
 
-Estado atual (Dezembro/2026): piloto em andamento, retomado do checkpoint
-oficial de 260M rumo a 400M, em `GPUS=2`, com marcos de 270M–400M no Hugging
-Face. A qualidade de geração ainda não foi avaliada (loss de 270M–280M e holdout
-de 270M/280M com `--eval-only` pendentes).
+Estado atual (Dezembro/2026): a sessão retomada do checkpoint oficial de 260M
+foi executada até 400M em `GPUS=2` (17.260 s, ~4h47m40s), gerando o checkpoint
+de 400M e `final.bin`, com os marcos de 270M–400M no Hugging Face. O treino
+chegou a 400M, mas a qualidade de geração ainda não foi validada: o holdout de
+270M/280M/400M com `--eval-only` está pendente e as respostas seguem
+incoerentes. A loss de treino do bloco 270M–280M foi registrada (média ~6,656;
+faixa 6,621–6,673).

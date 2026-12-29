@@ -121,15 +121,20 @@ PRETOK_DIR=/kaggle/input/natacha-pretok-16k GPUS=2 MAX_TOKENS=400000000 \
   divisível por 2), all-reduce do pool de gradientes via P2P ou host, um
   `sgd_step` por lote global. `estado.json` grava `gpus`. Teste isolado em
   `scripts/treino/test_dp_1v2.sh`.
-- Fase 7 **em andamento**: pré-treino 16k retomado do checkpoint oficial de
-  260M (`ckpt_tok000260001328.bin` + `estado.json`) rumo a 400M no Kaggle, com
-  marcos 270M–400M no Hugging Face. Velocidade medida (10M/bloco): 1 GPU ~36 min
-  (240M→250M em 2.128 s; 250M→260M ~36 min); 2 GPUs <20 min em 260M→270M e
-  19 min em 270M→280M (~1,8x; teste isolado 1,75x–1,85x; **qualidade não
-  validada**). Primeiro bloco 2 GPUs tem ~40–43 min de partida; **projeção**
-  de ~4h para os 120M restantes, sem contar partidas/quedas (cota Kaggle
-  30h/semana). Qualidade **pendente**: loss de 270M–280M e holdout 270M/280M
-  com `--eval-only` ainda não registrados; não declarar qualidade alcançada.
+- Fase 7 **em andamento**: pré-treino 16k rodou no Kaggle de 260M
+  (`ckpt_tok000260001328.bin` + `estado.json`) até 400M em 2 GPUs, em 17.260 s
+  (~4h47m40s; 140.001.082 tokens; ~20,5 min/10M em média), sem quedas/reinícios
+  no log; checkpoint de 400M (`ckpt_tok000400002410.bin`) e `final.bin` salvos,
+  rotação local com 380M/390M/400M e marcos 270M–400M no Hugging Face. Log bruto
+  em `log360_400.txt` (não versionado). Velocidade medida (10M/bloco): 1 GPU
+  ~36 min (240M→250M em 2.128 s; 250M→260M ~36 min); 2 GPUs <20 min em
+  260M→270M e 19 min em 270M→280M (~1,8x; teste isolado 1,75x–1,85x;
+  **qualidade não validada**). Primeiro bloco 2 GPUs tem ~40–43 min de partida;
+  all-reduce P2P avg 35,8 ms (max 36,3 ms) em 47.863 passos (cota Kaggle
+  30h/semana). Loss de treino por lote registrada: bloco 270M–280M média ~6,656
+  (faixa 6,621–6,673; 260M–270M ~6,601; 400M 6,656), sem melhora sustentada;
+  geração ainda incoerente. Qualidade **pendente**: holdout 270M/280M/400M com
+  `--eval-only` ainda não medido; não declarar qualidade alcançada.
 - Marcos de 270M–400M vão para o Hugging Face via
   `scripts/treino/subir_marcos_hf.py`; o piloto/retomada no Kaggle roda por
   `scripts/treino/kaggle_piloto_250m.sh` (`GPUS=1|2`, `STATE` explícito, gates

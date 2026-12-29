@@ -4,8 +4,8 @@ LEIGOS — GUIA DA NATACHA PARA QUEM NÃO É DE TI
 — Natacha
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 1.1 | Data: Dezembro/2026
-Documentos canônicos relacionados: PERSONALIDADE.md v3.1, REQUISITOS.md v3.2, CASA.md v2.1, FELIX.md v2.2, ROADMAP.md v3.3, STATUS.md
+Versão: 1.2 | Data: Dezembro/2026
+Documentos canônicos relacionados: PERSONALIDADE.md v3.1, REQUISITOS.md v3.2, CASA.md v2.1, FELIX.md v2.2, ROADMAP.md v3.4, STATUS.md
 
 Este documento foi feito para qualquer pessoa que queira entender o Projeto Natacha, do começo ao fim, sem precisar saber o que é um "algoritmo" ou um "neurônio artificial".
 
@@ -48,7 +48,7 @@ Sabe quando você lê: "O gato subiu no telhado, mas ele estava escorregadio"? O
 Na Fase 6, a Natacha juntou as peças num Transformer completo, aprendeu a guardar e recarregar o que treinou num arquivo próprio (NATC) e ganhou um chat para conversar no terminal. Ela já consegue treinar, carregar os pesos e gerar respostas — mas as frases ainda saem confusas. Fechar o "encanamento" foi uma conquista; fazer a conversa ficar boa é o próximo passo.
 
 • Fase 7 (O Treinamento em Grande Escala — em andamento):
-Agora a Natacha está estudando um material muito maior: um conjunto de cerca de 1,5 bilhão de pedacinhos de texto (tokens) para aprender a estrutura da língua. Para não carregar tudo de uma vez, esse material foi dividido em 23 "gavetas" (shards) que o programa abre aos poucos. O treino roda na placa de vídeo (GPU) do computador e também em sessões na nuvem (Kaggle), com um treinador feito em CUDA, que é a linguagem usada para fazer a GPU trabalhar em paralelo. A cada 10 milhões de tokens, a Natacha guarda um "ponto de salvamento" (checkpoint); o treino principal recomeçou do ponto de 260 milhões e está indo até 400 milhões. Alguns desses pontos são enviados para o Hugging Face, um serviço que guarda arquivos grandes de modelos. Usando duas placas de vídeo ao mesmo tempo, cada bloco de 10 milhões de tokens passou a levar cerca de 19 minutos, em vez de 36 minutos com uma só — quase duas vezes mais rápido. Mas atenção: velocidade não é qualidade. Os números de erro (loss) e a avaliação no texto de teste ainda precisam ser medidos, e as respostas continuam confusas até que o treino e a avaliação mostrem progresso real.
+Agora a Natacha está estudando um material muito maior: um conjunto de cerca de 1,5 bilhão de pedacinhos de texto (tokens) para aprender a estrutura da língua. Para não carregar tudo de uma vez, esse material foi dividido em 23 "gavetas" (shards) que o programa abre aos poucos. O treino roda na placa de vídeo (GPU) do computador e também em sessões na nuvem (Kaggle), com um treinador feito em CUDA, que é a linguagem usada para fazer a GPU trabalhar em paralelo. A cada 10 milhões de tokens, a Natacha guarda um "ponto de salvamento" (checkpoint); o treino principal recomeçou do ponto de 260 milhões e chegou até 400 milhões em uma sessão de quase 5 horas. Alguns desses pontos são enviados para o Hugging Face, um serviço que guarda arquivos grandes de modelos. Usando duas placas de vídeo ao mesmo tempo, cada bloco de 10 milhões de tokens passou a levar em média cerca de 20 minutos, em vez de 36 minutos com uma só — quase duas vezes mais rápido. Mas atenção: velocidade não é qualidade. O número de erro no próprio treino (loss) ficou registrado em torno de 6,6, sem melhora sustentada, e a avaliação no texto de teste ainda precisa ser feita; as respostas continuam confusas até que o treino e a avaliação mostrem progresso real.
 
 
 ---

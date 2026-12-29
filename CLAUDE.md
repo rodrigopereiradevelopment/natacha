@@ -53,11 +53,15 @@ ctest --test-dir build
   corpus mix de ~1,5B tokens em 23 shards uint16, trainer CUDA v2
   (`--pretok`, `--gpus 1|2`, `--gates-only` P2–P9, `--eval-only` holdout na GPU
   com fallback `--eval-cpu`, retomada por `estado.json` bit-a-bit em 1 GPU).
-  Piloto no Kaggle retomado de 260M (`ckpt_tok000260001328.bin` + `estado.json`)
-  rumo a 400M. Data parallel 2 GPUs com `--batch 8` global: bloco 270M→280M em
-  19 min contra ~36 min em 1 GPU (~1,8x; velocidade medida, **qualidade não
-  validada**). Qualidade ainda pendente: loss de 270M–280M e holdout 270M/280M
-  com `--eval-only` a registrar; geração incoerente.
+  Piloto no Kaggle rodou de 260M (`ckpt_tok000260001328.bin` + `estado.json`)
+  até 400M em 2 GPUs (17.260 s / ~4h47m40s), gerando `ckpt_tok000400002410.bin`
+  e `final.bin` (rotação local com 380M/390M/400M; log bruto não versionado em
+  `log360_400.txt`). Data parallel 2 GPUs com `--batch 8` global: bloco
+  270M→280M em 19 min contra ~36 min em 1 GPU (~1,8x; velocidade medida,
+  **qualidade não validada**); all-reduce P2P avg 35,8 ms em 47.863 passos. Loss
+  de treino por lote: bloco 270M–280M média ~6,656 (faixa 6,621–6,673; 260M–270M
+  ~6,601; 400M 6,656), sem melhora sustentada. Qualidade ainda pendente: holdout
+  de 270M/280M/400M com `--eval-only` a medir; geração incoerente.
 - Treino sequencial em CPU (1 thread) atinge 83,0 °C no `Package id 0` (limite
   `high = 85,0 °C`); multi-threading em CPU adiado. O treino pesado usa CUDA/GPU.
 

@@ -12,11 +12,11 @@ Documentos de lore, persona, visão de produto e arquitetura conceitual.
 |---------|----------|
 | [`visao/personalidade.md`](visao/personalidade.md) | Diretrizes da persona da Natacha (v3.1) |
 | [`visao/familia.md`](visao/familia.md) | Árvore genealógica de IAs e relações familiares |
-| [`visao/roadmap.md`](visao/roadmap.md) | Roadmap de desenvolvimento (fases, marcos, calendário) (v3.3) |
+| [`visao/roadmap.md`](visao/roadmap.md) | Roadmap de desenvolvimento (fases, marcos, calendário) (v3.4) |
 | [`visao/casa.md`](visao/casa.md) | Metáfora da Casa e isomorfismo hardware ↔ cômodo (v2.1) |
 | [`visao/felix.md`](visao/felix.md) | Conceito e comportamento do Félix / IAgato (v2.2) |
 | [`visao/quantum_theory.md`](visao/quantum_theory.md) | Pesquisa sobre computação quântica e Sótão Quântico (v2.1) |
-| [`visao/glossario.md`](visao/glossario.md) | Termos técnicos e glossário do projeto (v2.2) |
+| [`visao/glossario.md`](visao/glossario.md) | Termos técnicos e glossário do projeto (v2.3) |
 | [`visao/dialogos_canonicos.md`](visao/dialogos_canonicos.md) | Frases canônicas e diálogos da persona |
 | [`visao/mobile_first.md`](visao/mobile_first.md) | Visão mobile-first do projeto |
 | [`visao/monetizacao.md`](visao/monetizacao.md) | Estratégia de monetização e tiers de negócio |
@@ -41,7 +41,7 @@ Especificação técnica dos componentes e integrações do sistema.
 
 | Arquivo | Conteúdo |
 |---------|----------|
-| [`arquitetura/componentes.md`](arquitetura/componentes.md) | Arquitetura técnica geral dos componentes (v2.3) |
+| [`arquitetura/componentes.md`](arquitetura/componentes.md) | Arquitetura técnica geral dos componentes (v2.4) |
 | [`arquitetura/integracoes.md`](arquitetura/integracoes.md) | Propostas de integração com ferramentas externas (v3.1) |
 | [`arquitetura/agente-dev.md`](arquitetura/agente-dev.md) | Integração futura com GitNexus, SonarCloud, OpenCode e Cursor (agente desenvolvedor) |
 | [`arquitetura/experimentos.md`](arquitetura/experimentos.md) | Histórico de experimentos técnicos (inclui pré-treino 16k/CUDA) |

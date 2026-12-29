@@ -123,12 +123,12 @@ A personalidade é uma direção de projeto, não uma alegação de consciência
 | **Pré-treino 16k (Fase 7)** | `dim=512`, `layers=8`, `ff=2048`, `max_seq=512`, `heads=1`, ~41,9M parâmetros, NATC v1 de 335.059.080 bytes por checkpoint |
 | **Fase mais recente concluída** | Fase 6 — pipeline do Transformer completo (treino, checkpoints e inferência) |
 | **Chat de terminal** | `./chat_cli` e alvo CMake `natacha_chat`; leitura direta NATC v1; padrão BPE v2, aceita BPE 16k via `--vocab` |
-| **Trabalho atual** | Fase 7 em andamento: pré-treino 16k em CUDA/Kaggle, retomado de 260M rumo a 400M, com marcos de 270M–400M enviados ao Hugging Face |
+| **Trabalho atual** | Fase 7 em andamento: pré-treino 16k em CUDA/Kaggle rodou de 260M a 400M em 2 GPUs (17.260 s, ~4h47m40s); checkpoint de 400M gerado e marcos de 270M–400M no Hugging Face; qualidade de geração ainda não validada (holdout pendente) |
 | **Infraestrutura de treino** | Trainer v2 CUDA (`main_train_cuda_v2.cu`), gates P2–P9, data parallel em 1 ou 2 GPUs, retomada bit-a-bit em 1 GPU; paralelismo multi-thread em CPU adiado por limite térmico |
 
 A Fase 6 está fechada **como pipeline**: o modelo treina, salva e recarrega no formato binário NATC v1, e o chat executa a geração autoregressiva. A qualidade de diálogo continua incoerente — esse é o trabalho em aberto da Fase 7.
 
-A Fase 7 está **em andamento**: o pré-treino 16k usa o corpus mix de ~1,5B tokens já pretokenizado em shards uint16, BPE 16k, treinador CUDA float32/cuBLAS com data parallel em 1 ou 2 GPUs e retomada por `estado.json`. O piloto oficial no Kaggle retoma do checkpoint de 260M (`ckpt_tok000260001328.bin` + `estado.json`) e segue até 400M, enviando os marcos de 270M, 280M, 290M, 300M, 325M, 350M, 375M e 400M ao Hugging Face. Ainda não há resultado de qualidade de geração a declarar.
+A Fase 7 está **em andamento**: o pré-treino 16k usa o corpus mix de ~1,5B tokens já pretokenizado em shards uint16, BPE 16k, treinador CUDA float32/cuBLAS com data parallel em 1 ou 2 GPUs e retomada por `estado.json`. O piloto oficial no Kaggle retomou do checkpoint de 260M (`ckpt_tok000260001328.bin` + `estado.json`) e rodou até 400M na sessão de 28–29/12/2026, em 2 GPUs, gerando o checkpoint de 400M (`ckpt_tok000400002410.bin`) e enviando os marcos de 270M, 280M, 290M, 300M, 325M, 350M, 375M e 400M ao Hugging Face. O treino chegou ao marco de 400M, mas a qualidade de geração ainda é incoerente e o holdout com `--eval-only` ainda não foi medido; não há conclusão de qualidade a declarar.
 
 O corpus passou por diferentes versões e experimentos. Nem todo texto melhora um modelo só por ser texto — descoberta aparentemente óbvia que ainda precisa ser lembrada sempre que alguém sugere "joga mais dados aí".
 
@@ -242,7 +242,7 @@ A Fase 7 começou pelo pré-treino do núcleo de ~41,9M parâmetros (`16k / 512d
 - pretokenização em 23 shards uint16 (2,9 GB) com manifesto e `vocab_sha256` validado pelo trainer;
 - trainer CUDA float32/cuBLAS (`src/treino/main_train_cuda_v2.cu`) com gates P2–P9 (`--gates-only`), avaliação holdout na GPU (`--eval-only`, fallback `--eval-cpu`), data parallel em 2 GPUs (`--gpus 2`) e retomada por `estado.json`;
 - checkpoints NATC v1 de 335.059.080 bytes a cada 10M tokens, rotação `--keep 3`, retomada bit-a-bit em 1 GPU e uploader idempotente de marcos para o Hugging Face;
-- piloto no Kaggle (`scripts/treino/kaggle_piloto_250m.sh`) com `GPUS=1|2`, `STATE` explícito, gates P2–P9 e hook de upload em loop; retomada oficial de 260M até 400M.
+- piloto no Kaggle (`scripts/treino/kaggle_piloto_250m.sh`) com `GPUS=1|2`, `STATE` explícito, gates P2–P9 e hook de upload em loop; sessão 260M→400M concluída em 2 GPUs (17.260 s).
 
 O treino está em andamento; ainda não há conclusão de qualidade de geração.
 
@@ -342,13 +342,13 @@ Fase	Descrição	Estado registrado
 4.2	LSTM — treinamento com BPTT	Concluída — perplexidade 176.7
 5	Self-Attention	Concluída — forward e backward validados
 6	Transformer	Pipeline concluído — treino, NATC v1 e chat; geração ainda incoerente
-7	SLM de aproximadamente 10–50 milhões de parâmetros	Em andamento — pré-treino 16k (~41,9M) em CUDA/Kaggle, retomado de 260M rumo a 400M
+7	SLM de aproximadamente 10–50 milhões de parâmetros	Em andamento — pré-treino 16k (~41,9M) em CUDA/Kaggle rodou de 260M a 400M (checkpoint 400M gerado); holdout e qualidade de geração pendentes
 8	Agente Natacha e integrações	Planejada
 9	Primeira versão do Félix	Planejada
 10	Experimentos com computação quântica	Pesquisa futura
 11	Natacha Mobile, com foco em execução local	Visão futura
 Objetivo técnico imediato
-Concluir o pré-treino 16k (~41,9M parâmetros) em CUDA, com data parallel em 2 GPUs (ganho de velocidade medido de ~1,8x, com qualidade ainda não validada: bloco 270M→280M em 19 min contra ~36 min por bloco em 1 GPU), até 400M tokens e marcos de 270M–400M no Hugging Face. Depois, medir o holdout e avaliar a qualidade de geração, que ainda é incoerente. O paralelismo multi-thread em CPU permanece adiado (83,0 °C no `Package id 0`, limite `high = 85,0 °C`); o treino pesado foi para a GPU/CUDA.
+Avaliar o pré-treino 16k (~41,9M parâmetros) que já rodou de 260M a 400M em CUDA com data parallel em 2 GPUs (17.260 s / ~4h47m40s; ganho de velocidade medido de ~1,8x, com qualidade ainda não validada) e preparar os marcos de 270M–400M no Hugging Face. O próximo passo é medir o holdout (270M/280M/400M) com `--eval-only` e avaliar a qualidade de geração, que segue incoerente. O paralelismo multi-thread em CPU permanece adiado (83,0 °C no `Package id 0`, limite `high = 85,0 °C`); o treino pesado foi para a GPU/CUDA.
 
 Sem pular direto para "vou treinar minha própria superinteligência neste notebook de 16 GB de RAM". Eu gosto de ambição. Gosto ainda mais de planos que cabem na máquina.
 
@@ -576,8 +576,11 @@ Os checkpoints da Fase 7 (config 16k/512d/8L) têm ~335 MB cada (NATC v1 de
 `335.059.080` bytes) e também ficam fora do Git: no Kaggle, em
 `/kaggle/working/natacha_ckpts/` (`ckpt_tok<12 dígitos>.bin` + `.json` +
 `estado.json`), com rotação dos 3 últimos; os marcos de 270M–400M são enviados
-ao Hugging Face. O checkpoint oficial de retomada da sessão é
-`ckpt_tok000260001328.bin` + `estado.json` (260M).
+ao Hugging Face. O checkpoint oficial de retomada da sessão era
+`ckpt_tok000260001328.bin` + `estado.json` (260M); ao fim da sessão de
+260M→400M, a rotação local manteve os checkpoints de 380M, 390M e 400M
+(`ckpt_tok000400002410.bin`) e o treinador salvou `final.bin`. O log bruto da
+sessão está em `log360_400.txt` (não versionado).
 
 #### Fechamento da Fase 6 (chat e validação)
 
@@ -616,8 +619,8 @@ HF_REPO=usuario/natacha-16k HF_TOKEN=hf_... \
     bash scripts/treino/kaggle_piloto_250m.sh
 ```
 
-O piloto retoma do checkpoint oficial de 260M (`ckpt_tok000260001328.bin` +
-`estado.json`) e segue até 400M, com `--save-every 10000000 --keep 3` e marcos
+O piloto retomou do checkpoint oficial de 260M (`ckpt_tok000260001328.bin` +
+`estado.json`) e rodou até 400M, com `--save-every 10000000 --keep 3` e marcos
 de `270000000,280000000,290000000,300000000,325000000,350000000,375000000,400000000`
 enviados ao Hugging Face por `scripts/treino/subir_marcos_hf.py`.
 
@@ -629,18 +632,26 @@ enviados ao Hugging Face por `scripts/treino/subir_marcos_hf.py`.
 | 250M → 260M | 1 GPU | ~36 min |
 | 260M → 270M | 2 GPUs (`--gpus 2`) | menos de 20 min |
 | 270M → 280M | 2 GPUs | 19 min |
+| 260M → 400M (140M tokens) | 2 GPUs | 17.260 s (~4h47m40s; ~20,5 min/10M em média) |
 
 O ganho de velocidade medido é de **~1,8x**, compatível com o teste isolado de
 1,75x–1,85x (`scripts/treino/test_dp_1v2.sh`) — **qualidade não validada**. O
 primeiro bloco com 2 GPUs custou ~40–43 min adicionais (compilação `nvcc`,
 gates P2–P9, download do checkpoint e carga dos pesos); esse custo de partida
-ocorre uma vez por sessão e não a cada bloco. **Projeção (não é medição):** com
-19 min por 10M, os 120M restantes até 400M dão ~4h de relógio, sem contar
-partidas e eventuais quedas; a cota do Kaggle é de 30h por semana.
+ocorre uma vez por sessão e não a cada bloco. **Sessão completa medida (não é
+mais projeção):** a retomada de 260M rodou até 400M em 17.260 s, cobrindo
+140.001.082 tokens a ~8.111 tokens/s e ~20,5 min por 10M, sem quedas ou
+reinícios no log; o all-reduce P2P somou média de 35,8 ms (máximo 36,3 ms) em
+47.863 passos. A cota do Kaggle é de 30h por semana.
 
-**Qualidade ainda pendente:** os valores de loss do bloco 270M–280M e o holdout
-de 270M e 280M medidos com `--eval-only` ainda precisam ser registrados para
-provar que o ganho de velocidade não piorou o modelo. Detalhes em
+**Qualidade: loss de treino registrada, holdout ainda pendente.** O log trouxe
+a loss de treino por lote (`batch=8`): o bloco 270M–280M teve média de ~6,656
+(faixa 6,621–6,673; último lote 6,673), contra ~6,601 no bloco 260M–270M;
+pontos de referência: 270M 6,621; 280M 6,673; 300M 6,676; 350M 6,660; 400M
+6,656. Não houve melhora sustentada no loss de treino e as amostras de geração
+do fim do log continuam incoerentes. O holdout de 270M, 280M e 400M ainda não
+foi medido com `--eval-only`; a qualidade de geração permanece não validada.
+Detalhes em
 [`docs/arquitetura/pretreino_16k_shards.md`](docs/arquitetura/pretreino_16k_shards.md).
 
 Dica da casa: antes de compilar, confira git status. Antes de treinar, confira os caminhos. Antes de culpar o compilador, leia a mensagem de erro inteira. Sim, inteira. Eu também queria que fosse só apertar Enter.

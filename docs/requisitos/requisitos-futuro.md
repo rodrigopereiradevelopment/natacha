@@ -6,7 +6,7 @@ Documento isolado para requisitos de longo prazo, experimentais ou fora do escop
 
 ## Fase 7 — Núcleo (SLM 10M–50M parâmetros)
 
-**Status:** Em andamento (Dezembro/2026) — pré-treino 16k (~41,9M parâmetros) em CUDA/Kaggle, retomado de 260M rumo a 400M; a qualidade de geração ainda não foi concluída. Os requisitos abaixo permanecem como referência, incluindo a Janela Rede de longo prazo.
+**Status:** Em andamento (Dezembro/2026) — pré-treino 16k (~41,9M parâmetros) em CUDA/Kaggle rodou de 260M a 400M em 2 GPUs (checkpoint 400M gerado); holdout e qualidade de geração ainda não concluídos. Os requisitos abaixo permanecem como referência, incluindo a Janela Rede de longo prazo.
 
 Objetivo: treinar o núcleo proprietário da Natacha, seu "alma e voz", com 10M a 50M parâmetros.
 
