@@ -1,8 +1,8 @@
 ARQUITETURA — PROJETO NATACHA
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 2.4 | Data: Dezembro/2026
-Documentos canônicos relacionados: REQUISITOS.md v3.2, ROADMAP.md v3.4, GLOSSARIO.md v2.3, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, REFERENCIAS.md v1.0
+Versão: 2.5 | Data: Dezembro/2026
+Documentos canônicos relacionados: REQUISITOS.md v3.2, ROADMAP.md v3.5, GLOSSARIO.md v2.4, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, REFERENCIAS.md v1.0
 
 ---
 
@@ -154,10 +154,11 @@ FASE 7 — SLM (Small Language Model)
 · Trainer CUDA v2 float32/cuBLAS (`src/treino/main_train_cuda_v2.cu`), gates P2–P9 (`--gates-only`), avaliação holdout na GPU (`--eval-only`, fallback `--eval-cpu`), data parallel em 1 ou 2 GPUs (`--gpus 1|2`)
 · Retomada por `estado.json` (bit-a-bit em 1 GPU; 2→1 GPU dentro da tolerância float32), checkpoints NATC v1 de 335.059.080 bytes a cada 10M tokens (`--keep 3`)
 · Piloto no Kaggle (`kaggle_piloto_250m.sh`) rodou de 260M a 400M em 2 GPUs (17.260 s, ~4h47m40s), gerando o checkpoint de 400M e `final.bin`, com marcos de 270M–400M enviados ao Hugging Face
-· Ganho de velocidade medido em 2 GPUs (qualidade não validada): bloco 270M→280M em 19 min contra ~36 min por bloco em 1 GPU (~1,8x; teste isolado 1,75x–1,85x); sessão completa 260M→400M em 17.260 s (~20,5 min/10M em média; all-reduce P2P avg 35,8 ms em 47.863 passos); primeiro bloco 2 GPUs com partida de ~40–43 min
+· Ganho de velocidade medido em 2 GPUs: bloco 270M→280M em 19 min contra ~36 min por bloco em 1 GPU (~1,8x; teste isolado 1,75x–1,85x); sessão completa 260M→400M em 17.260 s (~20,5 min/10M em média; all-reduce P2P avg 35,8 ms em 47.863 passos); primeiro bloco 2 GPUs com partida de ~40–43 min
 · Loss de treino registrada no log (por lote): bloco 270M–280M com média ~6,656 (faixa 6,621–6,673); 400M com 6,656; sem melhora sustentada
+· Holdout medido em 2 GPUs (1.370 seqs, 517.757 tokens): loss/token 7,13472 (260M) → 7,06134 (270M) → 7,01155 (280M) → 6,84047 (400M); ppl 1254,79 → 1166 → 1109,37 → 934,927 — melhora monotônica, mas perdas absolutas ainda altas
 · Inferência local: chat já aceita o BPE 16k via `--vocab`, mas a qualidade de geração ainda é incoerente
-· Status: em andamento (RF-35, RF-36); holdout de 270M/280M/400M com `--eval-only` ainda pendente; qualidade não validada
+· Status: em andamento (RF-35, RF-36); holdout medido, geração ainda incoerente; qualidade de diálogo não concluída
 
 FASE 7.5 — MoE Hierárquica (8x8) e Expert de Identidade
 
@@ -524,7 +525,7 @@ Latência alvo: < 2 segundos do fim do input ao início da síntese (RNF-01).
   bit-a-bit idêntica ao treino ininterrupto; 2→1 GPU difere apenas na ordem de
   soma dos gradientes (tolerância float32, testada por
   `scripts/treino/test_dp_1v2.sh`).
-· Desempenho de velocidade medido (blocos de 10M; qualidade não validada;
+· Desempenho de velocidade medido (blocos de 10M;
   `--gpus 2`, batch global 8, gates inalterados): 1 GPU ~36 min (240M→250M em
   2.128 s; 250M→260M ~36 min); 2 GPUs 260M→270M <20 min e 270M→280M 19 min;
   sessão completa 260M→400M (140.001.082 tokens) em 17.260 s (~4h47m40s;
@@ -538,10 +539,14 @@ Latência alvo: < 2 segundos do fim do input ao início da síntese (RNF-01).
   marcos de 270M–400M com ledger local idempotente. A sessão de 260M→400M
   terminou com checkpoint de 400M (`ckpt_tok000400002410.bin`) e `final.bin`;
   rotação local com 380M, 390M e 400M. Cota do Kaggle: 30h/semana.
-· Qualidade pendente: loss de treino por lote registrada (bloco 270M–280M com
-  média ~6,656, faixa 6,621–6,673; 260M–270M ~6,601; 400M 6,656), sem melhora
-  sustentada; holdout de 270M, 280M e 400M com `--eval-only` ainda não medido e
-  geração incoerente; não há conclusão de qualidade de geração.
+· Qualidade: loss de treino por lote registrada (bloco 270M–280M com média
+  ~6,656, faixa 6,621–6,673; 260M–270M ~6,601; 400M 6,656), sem melhora
+  sustentada; holdout congelado medido em 30/12/2026 com `--eval-only` em
+  2 GPUs T4 (1.370 seqs, 517.757 tokens): loss/token 7,13472 (260M), 7,06134
+  (270M), 7,01155 (280M), 6,84047 (400M); ppl 1254,79, 1166, 1109,37, 934,927
+  (melhora monotônica, −25,5% de perplexidade). As perdas absolutas seguem
+  altas e a geração continua incoerente; não há conclusão de qualidade de
+  diálogo.
 · Referência detalhada: `docs/arquitetura/pretreino_16k_shards.md`; log bruto da
   sessão em `log360_400.txt` (não versionado).
 
@@ -758,13 +763,13 @@ Fase Entregável Documentos Status
 4 RNN + LSTM (forward + BPTT) RF-32 Concluída
 5 Self-Attention RF-33 Concluída
 6 Transformer RF-34 Concluída (pipeline); geração incoerente
-7 SLM (10M–50M params) RF-35, RF-36 Em andamento — pré-treino 16k (~41,9M) rodou de 260M a 400M em CUDA/Kaggle (checkpoint 400M gerado); holdout/qualidade pendentes
+7 SLM (10M–50M params) RF-35, RF-36 Em andamento — pré-treino 16k (~41,9M) rodou de 260M a 400M em CUDA/Kaggle (checkpoint 400M gerado); holdout medido (ppl 1254,79 → 934,927), geração ainda incoerente
 7.5 MoE Hierárquica 8x8 + Expert de Identidade — Visão de longo prazo
 8 Escala + CUDA — CUDA/2 GPUs em uso antecipado no pré-treino 16k; escala maior/MoE futura
 9 Sótão Quântico (Qiskit) RF-38.x Futura (desejável)
 10 LLM Completa — Visão de longo prazo
 
-Meta paralela: medir o holdout de 270M, 280M e 400M com `--eval-only` e avaliar a qualidade de geração (ainda incoerente) antes de qualquer conclusão sobre qualidade; a loss de treino do bloco 270M–280M já está registrada (média ~6,656). O paralelismo multi-thread em CPU segue adiado (83,0 °C no `Package id 0`, limite `high = 85,0 °C`); o treino pesado usa CUDA/GPU com data parallel de 1 ou 2 GPUs.
+Meta paralela: o holdout de 260M/270M/280M/400M já foi medido com `--eval-only` (melhora monotônica, mas perdas absolutas altas); avaliar a geração (ainda incoerente) antes de qualquer conclusão sobre qualidade. A loss de treino do bloco 270M–280M está registrada (média ~6,656). O paralelismo multi-thread em CPU segue adiado (83,0 °C no `Package id 0`, limite `high = 85,0 °C`); o treino pesado usa CUDA/GPU com data parallel de 1 ou 2 GPUs.
 
 ---
 

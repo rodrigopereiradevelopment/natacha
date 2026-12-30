@@ -166,7 +166,7 @@ O teste comparativo reproduzível (1 GPU vs 2 GPUs e retomada 2→1 GPU) está e
 `scripts/treino/test_dp_1v2.sh`, que usa `scripts/treino/comparar_natc.py` para
 conferir os pesos tensor a tensor dentro da tolerância float32.
 
-### Ganho de velocidade medido — qualidade não validada (Dezembro/2026)
+### Ganho de velocidade medido (Dezembro/2026)
 
 Configuração exata do experimento: `--gpus 2`, `--batch 8` global (4 sequências
 por GPU), `--dim 512 --layers 8 --ff 2048 --max-seq 512 --heads 1 --lr 3e-4
@@ -183,8 +183,8 @@ Tempos medidos (relógio, por bloco de 10M tokens):
 | 260M → 400M (140M tokens) | 2 GPUs | 17.260 s (~4h47m40s; ~20,5 min/10M em média) |
 
 Ganho de velocidade medido: **~1,8x**, batendo com o teste isolado
-(1,75x–1,85x). **Qualidade não validada**: o holdout de 270M/280M/400M com
-`--eval-only` ainda não foi medido.
+(1,75x–1,85x). O holdout de 260M/270M/280M/400M foi medido com `--eval-only`
+(ver abaixo) e mostra melhora monotônica, sem conclusão de qualidade de geração.
 
 Custo de partida: o primeiro bloco com 2 GPUs levou ~40–43 min adicionais,
 incluindo compilação `nvcc`, gates P2–P9, download do checkpoint e
@@ -199,15 +199,25 @@ cada bloco.
 manteve 380M, 390M e 400M. A cota do Kaggle é de 30h por semana. O log bruto da
 sessão está em `log360_400.txt` (não versionado).
 
-Qualidade (loss de treino registrada; holdout ainda pendente): o log trouxe a
-loss de treino por lote (`batch=8`) — bloco 260M–270M com média ~6,601 (faixa
-6,580–6,664), bloco 270M–280M com média ~6,656 (faixa 6,621–6,673; último lote
-6,673), bloco 280M–290M com média ~6,677; marcos: 270M 6,621, 280M 6,673, 300M
-6,676, 350M 6,660, 400M 6,656. Não houve melhora sustentada no loss de treino e
-as amostras de geração do fim do log continuam incoerentes. Falta medir o
-holdout de 270M, 280M e 400M com `--eval-only` para provar que o ganho de
-velocidade não piorou o modelo. Sem isso, o registro mostra velocidade e loss
-de treino, não qualidade.
+Qualidade (loss de treino e holdout medidos; geração ainda incoerente): o log
+trouxe a loss de treino por lote (`batch=8`) — bloco 260M–270M com média ~6,601
+(faixa 6,580–6,664), bloco 270M–280M com média ~6,656 (faixa 6,621–6,673;
+último lote 6,673), bloco 280M–290M com média ~6,677; marcos: 270M 6,621, 280M
+6,673, 300M 6,676, 350M 6,660, 400M 6,656. Não houve melhora sustentada no
+loss de treino e as amostras de geração do fim do log continuam incoerentes.
+Em 30/12/2026 o holdout congelado (`mix_holdout.txt`, 1.370 sequências, 517.757
+tokens) foi medido com `--eval-only` em 2 GPUs Tesla T4:
+
+| Checkpoint | Loss/token | Perplexidade | Loss/sequência |
+|---|---|---|---|
+| `ckpt_tok000260001328.bin` (260M) | 7,13472 | 1254,79 | 7,11442 |
+| `ckpt_tok000270002149.bin` (270M) | 7,06134 | 1166 | 7,04187 |
+| `ckpt_tok000280000570.bin` (280M) | 7,01155 | 1109,37 | 6,99173 |
+| `ckpt_tok000400002410.bin` (400M) | 6,84047 | 934,927 | 6,82166 |
+
+A melhora é monotônica de 260M a 400M (loss/token −0,29425, ~4,1%;
+perplexidade −25,5%), mas as perdas absolutas ainda são altas (ppl ~935 em
+400M) e a geração segue incoerente; não há conclusão de qualidade de diálogo.
 
 ## Kaggle
 
@@ -238,8 +248,9 @@ seguir do marco de 260M até 400M, usar `MAX_TOKENS=400000000`.
 
 Estado atual (Dezembro/2026): a sessão retomada do checkpoint oficial de 260M
 foi executada até 400M em `GPUS=2` (17.260 s, ~4h47m40s), gerando o checkpoint
-de 400M e `final.bin`, com os marcos de 270M–400M no Hugging Face. O treino
-chegou a 400M, mas a qualidade de geração ainda não foi validada: o holdout de
-270M/280M/400M com `--eval-only` está pendente e as respostas seguem
-incoerentes. A loss de treino do bloco 270M–280M foi registrada (média ~6,656;
-faixa 6,621–6,673).
+de 400M e `final.bin`, com os marcos de 270M–400M no Hugging Face. O holdout de
+260M/270M/280M/400M foi medido com `--eval-only` em 2 GPUs (loss/token 7,13472
+→ 7,06134 → 7,01155 → 6,84047; ppl 1254,79 → 1166 → 1109,37 → 934,927), com
+melhora monotônica. A loss absoluta segue alta e as respostas continuam
+incoerentes; a qualidade de geração não está concluída. A loss de treino do
+bloco 270M–280M foi registrada (média ~6,656; faixa 6,621–6,673).

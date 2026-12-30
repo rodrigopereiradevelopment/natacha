@@ -128,13 +128,17 @@ PRETOK_DIR=/kaggle/input/natacha-pretok-16k GPUS=2 MAX_TOKENS=400000000 \
   rotação local com 380M/390M/400M e marcos 270M–400M no Hugging Face. Log bruto
   em `log360_400.txt` (não versionado). Velocidade medida (10M/bloco): 1 GPU
   ~36 min (240M→250M em 2.128 s; 250M→260M ~36 min); 2 GPUs <20 min em
-  260M→270M e 19 min em 270M→280M (~1,8x; teste isolado 1,75x–1,85x;
-  **qualidade não validada**). Primeiro bloco 2 GPUs tem ~40–43 min de partida;
+  260M→270M e 19 min em 270M→280M (~1,8x; teste isolado 1,75x–1,85x). Primeiro
+  bloco 2 GPUs tem ~40–43 min de partida;
   all-reduce P2P avg 35,8 ms (max 36,3 ms) em 47.863 passos (cota Kaggle
   30h/semana). Loss de treino por lote registrada: bloco 270M–280M média ~6,656
   (faixa 6,621–6,673; 260M–270M ~6,601; 400M 6,656), sem melhora sustentada;
-  geração ainda incoerente. Qualidade **pendente**: holdout 270M/280M/400M com
-  `--eval-only` ainda não medido; não declarar qualidade alcançada.
+  geração ainda incoerente. Holdout medido em 30/12/2026 com `--eval-only` em
+  2 GPUs T4 sobre `mix_holdout.txt` (1.370 seqs, 517.757 tokens): loss/token
+  7,13472 (260M) → 7,06134 (270M) → 7,01155 (280M) → 6,84047 (400M); ppl
+  1254,79 → 1166 → 1109,37 → 934,927 (melhora monotônica, −25,5%). Perdas
+  absolutas ainda altas e geração incoerente; não declarar qualidade de diálogo
+  alcançada.
 - Marcos de 270M–400M vão para o Hugging Face via
   `scripts/treino/subir_marcos_hf.py`; o piloto/retomada no Kaggle roda por
   `scripts/treino/kaggle_piloto_250m.sh` (`GPUS=1|2`, `STATE` explícito, gates

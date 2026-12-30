@@ -57,11 +57,14 @@ ctest --test-dir build
   até 400M em 2 GPUs (17.260 s / ~4h47m40s), gerando `ckpt_tok000400002410.bin`
   e `final.bin` (rotação local com 380M/390M/400M; log bruto não versionado em
   `log360_400.txt`). Data parallel 2 GPUs com `--batch 8` global: bloco
-  270M→280M em 19 min contra ~36 min em 1 GPU (~1,8x; velocidade medida,
-  **qualidade não validada**); all-reduce P2P avg 35,8 ms em 47.863 passos. Loss
-  de treino por lote: bloco 270M–280M média ~6,656 (faixa 6,621–6,673; 260M–270M
-  ~6,601; 400M 6,656), sem melhora sustentada. Qualidade ainda pendente: holdout
-  de 270M/280M/400M com `--eval-only` a medir; geração incoerente.
+  270M→280M em 19 min contra ~36 min em 1 GPU (~1,8x); all-reduce P2P avg
+  35,8 ms em 47.863 passos. Loss de treino por lote: bloco 270M–280M média
+  ~6,656 (faixa 6,621–6,673; 260M–270M ~6,601; 400M 6,656), sem melhora
+  sustentada. Holdout medido em 30/12/2026 com `--eval-only` em 2 GPUs T4 sobre
+  `mix_holdout.txt` (1.370 seqs, 517.757 tokens): loss/token 7,13472 (260M) →
+  7,06134 (270M) → 7,01155 (280M) → 6,84047 (400M); ppl 1254,79 → 1166 →
+  1109,37 → 934,927 (melhora monotônica, −25,5%), com perdas absolutas ainda
+  altas; geração incoerente e qualidade de diálogo não concluída.
 - Treino sequencial em CPU (1 thread) atinge 83,0 °C no `Package id 0` (limite
   `high = 85,0 °C`); multi-threading em CPU adiado. O treino pesado usa CUDA/GPU.
 

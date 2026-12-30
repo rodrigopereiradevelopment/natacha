@@ -200,9 +200,9 @@ Todos os `.bin` acima ficam fora do Git, em `/home/rodrigo/natacha_artefatos/`.
 ## Pré-treino 16k em CUDA — corpus, shards, data parallel e resultados até 400M (Dezembro/2026)
 
 Esta seção registra a Fase 7: o pré-treino do núcleo de ~41,9M parâmetros em
-CUDA, com corpus de ~1,5B tokens em shards uint16. O pipeline está operacional
-e a sessão de 260M→400M terminou; a qualidade de geração **não** está concluída
-(holdout ainda pendente).
+CUDA, com corpus de ~1,5B tokens em shards uint16. O pipeline está operacional,
+a sessão de 260M→400M terminou e o holdout de 260M/270M/280M/400M foi medido;
+a qualidade de geração **não** está concluída (amostras ainda incoerentes).
 
 ### Tokenizer BPE 16k e corpus
 
@@ -258,7 +258,7 @@ gradientes via `cudaMemcpyPeerAsync` (P2P) ou staging pinned no host e aplica
 um único `sgd_step` por lote global. `estado.json` grava `gpus=2`; retomar 2→1
 GPU mantém contadores e fica dentro da tolerância float32. Teste comparativo
 isolado em `scripts/treino/test_dp_1v2.sh` + `scripts/treino/comparar_natc.py`:
-ganho de velocidade de **1,75x–1,85x** (qualidade não validada).
+ganho de velocidade de **1,75x–1,85x**.
 
 Tempos medidos (relógio, por bloco de 10M tokens):
 
@@ -270,8 +270,8 @@ Tempos medidos (relógio, por bloco de 10M tokens):
 | 270M → 280M | 2 GPUs | 19 min |
 | 260M → 400M (140M tokens) | 2 GPUs | 17.260 s (~4h47m40s; ~20,5 min/10M em média) |
 
-Ganho de velocidade medido: **~1,8x**, compatível com o teste isolado —
-**qualidade ainda não validada**. Custo de partida do primeiro bloco em 2 GPUs:
+Ganho de velocidade medido: **~1,8x**, compatível com o teste isolado. Custo de
+partida do primeiro bloco em 2 GPUs:
 ~40–43 min (compilação `nvcc`, gates P2–P9, download do checkpoint e
 carregamento dos pesos); fica separado do ritmo normal porque não se repete a
 cada bloco.
@@ -289,10 +289,10 @@ são enviados ao Hugging Face por `scripts/treino/subir_marcos_hf.py`
 (ledger local idempotente; hook em loop no script do Kaggle + varredura final).
 O log bruto da sessão está em `log360_400.txt` (não versionado).
 
-### Qualidade: loss de treino registrada, holdout ainda pendente
+### Qualidade: loss de treino e holdout medidos, geração ainda incoerente
 
-O ganho medido é de **velocidade**, não de qualidade (**qualidade não
-validada**). O log trouxe a loss de treino por lote (`batch=8`):
+O ganho de velocidade não é, por si só, ganho de qualidade. O log trouxe a loss
+de treino por lote (`batch=8`):
 
 | Bloco / marco | Loss de treino registrada |
 |---|---|
@@ -307,9 +307,21 @@ validada**). O log trouxe a loss de treino por lote (`batch=8`):
 
 Não houve melhora sustentada nessa loss de treino (que subiu por volta de
 271M–280M e ficou em torno de 6,65–6,68 até 400M), e as amostras de geração do
-fim do log continuam incoerentes. Ainda falta:
+fim do log continuam incoerentes.
 
-- medir o holdout de 270M, 280M e 400M com `--eval-only` para provar que o
-  ganho de velocidade não piorou o modelo e se houve ganho real de qualidade.
+O **holdout congelado** (`dados/corpus_mix/mix_holdout.txt`, 1.370 sequências
+válidas, 517.757 tokens) foi avaliado em 30/12/2026 com `--eval-only` em 2 GPUs
+Tesla T4 (modo GPU, 2 GPUs usadas):
 
-Nenhuma conclusão de qualidade de diálogo deve ser tirada destes números.
+| Checkpoint | Loss/token | Perplexidade | Loss/sequência |
+|---|---|---|---|
+| `ckpt_tok000260001328.bin` (260M) | 7,13472 | 1254,79 | 7,11442 |
+| `ckpt_tok000270002149.bin` (270M) | 7,06134 | 1166 | 7,04187 |
+| `ckpt_tok000280000570.bin` (280M) | 7,01155 | 1109,37 | 6,99173 |
+| `ckpt_tok000400002410.bin` (400M) | 6,84047 | 934,927 | 6,82166 |
+
+A melhora é monotônica de 260M a 400M: a loss/token cai 0,29425 (~4,1%) e a
+perplexidade cai ~25,5%. Ainda assim, as perdas absolutas são altas (ppl ~935
+em 400M), as amostras de geração do fim do log seguem incoerentes e a qualidade
+de diálogo **não** está concluída. Loss de treino por lote e holdout são
+métricas distintas; nenhuma das duas autoriza declarar qualidade de geração.

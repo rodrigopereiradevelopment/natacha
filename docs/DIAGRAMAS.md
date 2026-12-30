@@ -11,7 +11,8 @@ Os diagramas podem ser visualizados diretamente no GitHub, no VS Code (extensão
 > o núcleo neural da Fase 4 (RNN/LSTM). O estado atual — Fase 6 concluída como
 > pipeline (Transformer, NATC v1 e chat de terminal) e Fase 7 em andamento
 > (pré-treino 16k em CUDA/Kaggle já rodou de 260M a 400M em 2 GPUs, shards
-> uint16 e data parallel 2 GPUs; qualidade/holdout pendentes) — está registrado
+> uint16 e data parallel 2 GPUs; holdout medido com melhora monotônica, mas
+> geração ainda incoerente) — está registrado
 > em `docs/STATUS.md`, `docs/arquitetura/experimentos.md` e
 > `docs/arquitetura/pretreino_16k_shards.md`.
 
