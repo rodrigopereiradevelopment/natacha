@@ -167,6 +167,25 @@ PRETOK_DIR=/kaggle/input/natacha-pretok-16k GPUS=2 MAX_TOKENS=400000000 \
   (ex.: `fase6_encadeamento_smoke/ft_encadeado.bin`,
   `fase6_pretreino_escala/pretreino_gigaverbo_15M.bin`).
 
+## Pendências imediatas (31/12/2026 — ler antes de começar)
+
+1. **Teste do schedule em GPU:** rodar o overfit de 300 épocas no caminho CUDA
+   com `--lr-schedule constante` (lote de 8, `2L/64d/ff128/seq16`, `lr=3e-4`,
+   `seed=42`, `--gpus 1`). Critério: fechar em 8,319 na época 300, igual ao
+   host e à GPU de ontem.
+2. **Decisão de treino (Rodrigo decide com o OpenCode, não o OpenCode sozinho):**
+   pico de LR, `lr-final` correspondente, alvo de tokens (1,5B como referência)
+   e `--warmup-tokens` entre 1% e 3% do alvo. Não escolher nada sozinho.
+3. **Docs:** registrar que os checkpoints 260M–400M foram treinados com o
+   `lm_head` congelado e não servem de ponto de partida; a curva de holdout
+   deles fica só como referência do código antigo.
+4. **Limpeza no HF (só depois da confirmação do Rodrigo):** manter o
+   `ckpt_tok000400002410.bin` com `.json`, e os intermediários só saem depois
+   que ele disser.
+
+Primeiro passo de amanhã: teste em GPU. Quando sair, mandar a última linha do
+log; depois fechar pico e alvo juntos antes de iniciar o treino do zero.
+
 ## Convenções
 - Padrão atual do build: C++17.
 - Namespace: `natacha`
