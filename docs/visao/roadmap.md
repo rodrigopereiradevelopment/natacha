@@ -3,8 +3,8 @@ ROADMAP — PROJETO NATACHA
 "Neurônio por neurônio, até o infinito."
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 3.5 | Data: Dezembro/2026
-Documentos canônicos relacionados: REQUISITOS.md v3.2, ARQUITETURA.md v2.5, GLOSSARIO.md v2.4, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, PLANO_50K_TOKENS.md, REFERENCIAS.md v1.0
+Versão: 3.6 | Data: Dezembro/2026
+Documentos canônicos relacionados: REQUISITOS.md v3.2, ARQUITETURA.md v2.6, GLOSSARIO.md v2.5, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, PLANO_50K_TOKENS.md, REFERENCIAS.md v1.0
 
 ---
 
@@ -206,7 +206,7 @@ Objetivo: treinar o núcleo proprietário da Natacha, seu "alma e voz", com 10M 
 ✅ Retomada por `estado.json` (bit-a-bit em 1 GPU; 2→1 GPU dentro da tolerância float32), checkpoints NATC v1 de 335.059.080 bytes a cada 10M tokens com rotação `--keep 3`
 ✅ Piloto no Kaggle (`kaggle_piloto_250m.sh`) com `GPUS=1|2`, `STATE` explícito, gates P2–P9 e upload de marcos 270M–400M ao Hugging Face
 ✅ Sessão 260M→400M executada no Kaggle (`GPUS=2`, retomada de `ckpt_tok000260001328.bin` + `estado.json`): 17.260 s (~4h47m40s; ~20,5 min/10M em média), checkpoint de 400M (`ckpt_tok000400002410.bin`) e `final.bin`, sem quedas no log
-🚧 Qualidade de geração: holdout medido com `--eval-only` em 2 GPUs (1.370 seqs, 517.757 tokens): loss/token 7,13472 (260M) → 7,06134 (270M) → 7,01155 (280M) → 6,84047 (400M); ppl 1254,79 → 1166 → 1109,37 → 934,927 (melhora monotônica, −25,5%), mas as perdas absolutas seguem altas e a geração continua incoerente; loss de treino do bloco 270M–280M registrada (média ~6,656; faixa 6,621–6,673; sem melhora sustentada)
+🚧 Qualidade de geração: holdout medido com `--eval-only` em 2 GPUs (1.370 seqs, 517.757 tokens): loss/token 7,13472 (260M) → 7,06134 (270M) → 7,01155 (280M) → 6,84047 (400M); ppl 1254,79 → 1166 → 1109,37 → 934,927 (melhora monotônica, −25,5%); geração do checkpoint de 400M exercitada em 3 prompts fixos (50 tokens) e ainda incoerente (fragmentos de português + tokens Unicode raros/estrangeiros; sem sensibilidade ao prompt); loss de treino do bloco 270M–280M registrada (média ~6,656; faixa 6,621–6,673; sem melhora sustentada)
 ☐ Carregamento eficiente e inferência local com o vocabulário 16k (o chat já aceita o BPE 16k via `--vocab`, mas a qualidade segue limitada)
 ☐ Janela Rede: integração com APIs externas (GPT, Gemini, Google Search) via RAG para conhecimento enciclopédico pesado — a Natacha consulta, mas formula com a própria voz
 
@@ -214,7 +214,7 @@ Critério de conclusão: inferência local em < 5s; núcleo responde com identid
 
 Referência: RF-35, RF-36 em REQUISITOS.md.
 
-Status: em andamento (Dezembro/2026). O pipeline de pré-treino está operacional em GPU e o holdout foi medido (melhora monotônica); a qualidade de geração ainda não foi concluída.
+Status: em andamento (Dezembro/2026). O pipeline de pré-treino está operacional em GPU, o holdout foi medido (melhora monotônica) e a geração do checkpoint de 400M foi exercitada (ainda incoerente); a qualidade de geração ainda não foi concluída.
 
 FASE 7.5 — Protótipo MoE (4 experts, escrito à mão em C++)
 
@@ -458,8 +458,9 @@ calendário original — a Fase 5 com a atenção validada e a Fase 6 como pipel
 completo (treino + NATC v1 + chat). A Fase 7 está em andamento desde o fim de
 2026 com o pré-treino 16k (~41,9M parâmetros) em CUDA/Kaggle, que rodou de 260M
 a 400M em 2 GPUs; o holdout de 260M/270M/280M/400M foi medido com melhora
-monotônica, mas a qualidade de geração ainda não foi concluída (geração
-incoerente). CUDA e data parallel em 2 GPUs foram antecipados da Fase 8 para
+monotônica, mas a geração do checkpoint de 400M nos 3 prompts fixos (50 tokens)
+continua incoerente (fragmentos de português + tokens Unicode
+raros/estrangeiros) e a qualidade de geração não foi concluída. CUDA e data parallel em 2 GPUs foram antecipados da Fase 8 para
 viabilizar essa escala.
 
 6.2 Semanal
@@ -495,12 +496,12 @@ Total: ~2 dias por semana dedicados ao projeto.
 
 · 🚧 Pré-treino 16k (Fase 7): a sessão retomada de 260M (`ckpt_tok000260001328.bin` + `estado.json`) foi executada até 400M em CUDA/Kaggle, com checkpoint de 400M (`ckpt_tok000400002410.bin`), `final.bin`, rotação local com 380M/390M/400M e marcos de 270M–400M no HF.
 · 🚧 Em 2 GPUs (`--gpus 2`, batch global 8, gates inalterados), o bloco 270M→280M levou 19 min contra ~36 min por bloco em 1 GPU (240M→250M em 2.128 s; 250M→260M ~36 min; 260M→270M <20 min): ganho de velocidade medido de ~1,8x, compatível com o teste isolado (1,75x–1,85x). A sessão completa 260M→400M (140.001.082 tokens) levou 17.260 s (~4h47m40s; ~20,5 min/10M em média), sem quedas/reinícios no log; all-reduce P2P avg 35,8 ms (max 36,3 ms) em 47.863 passos. O primeiro bloco em 2 GPUs teve custo de partida de ~40–43 min (compilação `nvcc`, gates P2–P9, download/carga do checkpoint).
-· 🚧 Qualidade: o holdout foi medido com `--eval-only` em 2 GPUs (loss/token 7,13472 → 7,06134 → 7,01155 → 6,84047; ppl 1254,79 → 1166 → 1109,37 → 934,927), com melhora monotônica de 260M a 400M (−25,5% de perplexidade), mas as perdas absolutas seguem altas e as respostas continuam incoerentes. A loss de treino do bloco 270M–280M foi registrada (média ~6,656; faixa 6,621–6,673; 260M–270M ~6,601; 400M 6,656), sem melhora sustentada.
+· 🚧 Qualidade: o holdout foi medido com `--eval-only` em 2 GPUs (loss/token 7,13472 → 7,06134 → 7,01155 → 6,84047; ppl 1254,79 → 1166 → 1109,37 → 934,927), com melhora monotônica de 260M a 400M (−25,5% de perplexidade), mas as perdas absolutas seguem altas. A geração do checkpoint de 400M nos 3 prompts fixos (50 tokens) foi exercitada e continua incoerente: fragmentos de português (inclusive jurídico) misturados a tokens Unicode raros/estrangeiros e pontuação quebrada; `Oi Natacha` e `O que você acha` repetem o mesmo começo. A loss de treino do bloco 270M–280M foi registrada (média ~6,656; faixa 6,621–6,673; 260M–270M ~6,601; 400M 6,656), sem melhora sustentada.
 · ✅ Cota: a sessão consumiu 17.260 s de treino (~4h47m40s) para 140M tokens, dentro da cota de 30h/semana do Kaggle; não é mais projeção.
 
 7.3 Próximo passo imediato
 
-Foco atual: o holdout de 260M/270M/280M/400M já foi medido com `--eval-only` (melhora monotônica, perdas absolutas ainda altas); o próximo passo é avaliar a qualidade de geração, que segue incoerente, e decidir a continuidade do treino. A Fase 6 (pipeline) está fechada; a Fase 7 (SLM de 10M–50M parâmetros) está em andamento.
+Foco atual: o holdout de 260M/270M/280M/400M já foi medido com `--eval-only` (melhora monotônica, perdas absolutas ainda altas) e a geração do checkpoint de 400M já foi exercitada (3 prompts fixos, 50 tokens), seguindo incoerente; o próximo passo é decidir a continuidade do treino. A Fase 6 (pipeline) está fechada; a Fase 7 (SLM de 10M–50M parâmetros) está em andamento.
 
 Meta paralela: manter a validação de qualidade em `--eval-only` a cada marco e preservar os marcos de 270M–400M no Hugging Face (rotação local mantém apenas os 3 últimos).
 
@@ -534,8 +535,8 @@ Nota: esta seção existe apenas para preservar a rastreabilidade de longo prazo
 9.1 Documentos internos do projeto
 
 · REQUISITOS.md v3.2 — todos os RFs e RNFs referenciados nas trilhas
-· ARQUITETURA.md v2.5 — Seção 3 (Trilha Neural completa)
-· GLOSSARIO.md v2.4 — termos técnicos
+· ARQUITETURA.md v2.6 — Seção 3 (Trilha Neural completa)
+· GLOSSARIO.md v2.5 — termos técnicos
 · CASA.md v2.1 — Fase D
 · FELIX.md v2.2 — Fase C + Fase Reservada
 · QUANTUM_THEORY.md v2.1 — Fase 9
@@ -571,6 +572,7 @@ Versão 3.0 | Outubro/2026
 3.3 Dezembro/2026 Fase 7 em andamento: BPE 16k, corpus mix de ~1,5B tokens em 23 shards uint16, trainer CUDA v2 (512d/8L, ~41,9M parâmetros), gates P2–P9, avaliação holdout GPU, data parallel 2 GPUs (ganho de velocidade medido ~1,8x, qualidade não validada: bloco 270M→280M em 19 min vs ~36 min em 1 GPU), retomada oficial de 260M rumo a 400M no Kaggle e marcos de 270M–400M no Hugging Face. Qualidade de geração ainda pendente (loss 270M–280M e holdout 270M/280M a registrar).
 3.4 Dezembro/2026 Sessão 260M→400M concluída no Kaggle em 2 GPUs: 140.001.082 tokens em 17.260 s (~4h47m40s; ~20,5 min/10M em média; all-reduce P2P avg 35,8 ms em 47.863 passos), checkpoint de 400M (`ckpt_tok000400002410.bin`) e `final.bin` salvos, rotação local com 380M/390M/400M. Loss de treino do bloco 270M–280M registrada (média ~6,656; faixa 6,621–6,673; sem melhora sustentada; 400M em 6,656). Qualidade de geração continua incoerente; holdout de 270M/280M/400M com `--eval-only` ainda pendente.
 3.5 Dezembro/2026 Holdout do pré-treino 16k medido em 30/12/2026 com `--eval-only` em 2 GPUs Tesla T4 sobre `mix_holdout.txt` (1.370 sequências, 517.757 tokens): loss/token 7,13472 (260M), 7,06134 (270M), 7,01155 (280M), 6,84047 (400M); perplexidade 1254,79, 1166, 1109,37, 934,927. Melhora monotônica (−0,29425 de loss/token, ~−25,5% de perplexidade), mas perdas absolutas ainda altas e geração incoerente; qualidade de diálogo não concluída.
+3.6 Dezembro/2026 Geração do checkpoint de 400M exercitada em 30/12/2026 (3 prompts fixos, limite de 50 tokens, BPE 16k): saídas incoerentes, repetindo o prompt e misturando fragmentos de português (inclusive jurídico) com tokens Unicode raros/estrangeiros (coreano, japonês, chinês, tibetano, cingalês, georgiano, cuneiforme, emoji) e pontuação quebrada; `Oi Natacha` e `O que você acha` compartilham o mesmo começo de continuação. Holdout melhorou, mas a qualidade de diálogo não foi alcançada.
 
 "Neurônio por neurônio, até o infinito."
 

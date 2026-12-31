@@ -123,12 +123,12 @@ A personalidade é uma direção de projeto, não uma alegação de consciência
 | **Pré-treino 16k (Fase 7)** | `dim=512`, `layers=8`, `ff=2048`, `max_seq=512`, `heads=1`, ~41,9M parâmetros, NATC v1 de 335.059.080 bytes por checkpoint |
 | **Fase mais recente concluída** | Fase 6 — pipeline do Transformer completo (treino, checkpoints e inferência) |
 | **Chat de terminal** | `./chat_cli` e alvo CMake `natacha_chat`; leitura direta NATC v1; padrão BPE v2, aceita BPE 16k via `--vocab` |
-| **Trabalho atual** | Fase 7 em andamento: pré-treino 16k em CUDA/Kaggle rodou de 260M a 400M em 2 GPUs (17.260 s, ~4h47m40s); checkpoint de 400M gerado e marcos de 270M–400M no Hugging Face; holdout medido em 2 GPUs (loss/token 7,13472 → 6,84047; ppl 1254,79 → 934,927 de 260M a 400M), mas qualidade de geração ainda incoerente |
+| **Trabalho atual** | Fase 7 em andamento: pré-treino 16k em CUDA/Kaggle rodou de 260M a 400M em 2 GPUs (17.260 s, ~4h47m40s); checkpoint de 400M gerado e marcos de 270M–400M no Hugging Face; holdout medido em 2 GPUs (loss/token 7,13472 → 6,84047; ppl 1254,79 → 934,927 de 260M a 400M); geração do checkpoint de 400M exercitada em 3 prompts fixos e ainda incoerente (fragmentos em português + tokens Unicode estranhos) |
 | **Infraestrutura de treino** | Trainer v2 CUDA (`main_train_cuda_v2.cu`), gates P2–P9, data parallel em 1 ou 2 GPUs, retomada bit-a-bit em 1 GPU; paralelismo multi-thread em CPU adiado por limite térmico |
 
 A Fase 6 está fechada **como pipeline**: o modelo treina, salva e recarrega no formato binário NATC v1, e o chat executa a geração autoregressiva. A qualidade de diálogo continua incoerente — esse é o trabalho em aberto da Fase 7.
 
-A Fase 7 está **em andamento**: o pré-treino 16k usa o corpus mix de ~1,5B tokens já pretokenizado em shards uint16, BPE 16k, treinador CUDA float32/cuBLAS com data parallel em 1 ou 2 GPUs e retomada por `estado.json`. O piloto oficial no Kaggle retomou do checkpoint de 260M (`ckpt_tok000260001328.bin` + `estado.json`) e rodou até 400M na sessão de 28–29/12/2026, em 2 GPUs, gerando o checkpoint de 400M (`ckpt_tok000400002410.bin`) e enviando os marcos de 270M, 280M, 290M, 300M, 325M, 350M, 375M e 400M ao Hugging Face. O holdout congelado foi medido em 30/12/2026 com `--eval-only` em 2 GPUs T4 (1.370 sequências, 517.757 tokens): loss por token de 7,13472 (260M) → 7,06134 (270M) → 7,01155 (280M) → 6,84047 (400M), com perplexidade de 1254,79 → 934,927 (queda de ~25,5%). A melhora é monotônica, mas as perdas absolutas ainda são altas e as amostras de geração do log continuam incoerentes; não há conclusão de qualidade de diálogo a declarar.
+A Fase 7 está **em andamento**: o pré-treino 16k usa o corpus mix de ~1,5B tokens já pretokenizado em shards uint16, BPE 16k, treinador CUDA float32/cuBLAS com data parallel em 1 ou 2 GPUs e retomada por `estado.json`. O piloto oficial no Kaggle retomou do checkpoint de 260M (`ckpt_tok000260001328.bin` + `estado.json`) e rodou até 400M na sessão de 28–29/12/2026, em 2 GPUs, gerando o checkpoint de 400M (`ckpt_tok000400002410.bin`) e enviando os marcos de 270M, 280M, 290M, 300M, 325M, 350M, 375M e 400M ao Hugging Face. O holdout congelado foi medido em 30/12/2026 com `--eval-only` em 2 GPUs T4 (1.370 sequências, 517.757 tokens): loss por token de 7,13472 (260M) → 7,06134 (270M) → 7,01155 (280M) → 6,84047 (400M), com perplexidade de 1254,79 → 934,927 (queda de ~25,5%). A melhora é monotônica, mas as perdas absolutas ainda são altas. A geração do checkpoint de 400M foi exercitada em 3 prompts fixos (limite de 50 tokens) e continua incoerente: mistura fragmentos de português (inclusive jurídico) com tokens Unicode raros/estrangeiros e pontuação quebrada; não há conclusão de qualidade de diálogo a declarar.
 
 O corpus passou por diferentes versões e experimentos. Nem todo texto melhora um modelo só por ser texto — descoberta aparentemente óbvia que ainda precisa ser lembrada sempre que alguém sugere "joga mais dados aí".
 
@@ -244,7 +244,7 @@ A Fase 7 começou pelo pré-treino do núcleo de ~41,9M parâmetros (`16k / 512d
 - checkpoints NATC v1 de 335.059.080 bytes a cada 10M tokens, rotação `--keep 3`, retomada bit-a-bit em 1 GPU e uploader idempotente de marcos para o Hugging Face;
 - piloto no Kaggle (`scripts/treino/kaggle_piloto_250m.sh`) com `GPUS=1|2`, `STATE` explícito, gates P2–P9 e hook de upload em loop; sessão 260M→400M concluída em 2 GPUs (17.260 s).
 
-O holdout medido mostra melhora monotônica entre 260M e 400M, mas as perdas absolutas seguem altas (perplexidade ~935 em 400M) e a geração continua incoerente; ainda não há conclusão de qualidade de geração.
+O holdout medido mostra melhora monotônica entre 260M e 400M, mas as perdas absolutas seguem altas (perplexidade ~935 em 400M) e a geração do checkpoint de 400M continua incoerente; ainda não há conclusão de qualidade de geração.
 
 ## 🧭 Experimentos com embeddings
 Estes são alguns valores registrados na versão v39:
@@ -348,7 +348,7 @@ Fase	Descrição	Estado registrado
 10	Experimentos com computação quântica	Pesquisa futura
 11	Natacha Mobile, com foco em execução local	Visão futura
 Objetivo técnico imediato
-Avaliar o pré-treino 16k (~41,9M parâmetros) que já rodou de 260M a 400M em CUDA com data parallel em 2 GPUs (17.260 s / ~4h47m40s; ganho de velocidade medido de ~1,8x) e preparar os marcos de 270M–400M no Hugging Face. O holdout congelado já foi medido com `--eval-only` (260M/270M/280M/400M: loss/token 7,13472 → 6,84047; ppl 1254,79 → 934,927), mostrando melhora monotônica, mas a geração segue incoerente e as perdas absolutas ainda são altas. O próximo passo é avaliar a geração e decidir a continuidade do treino. O paralelismo multi-thread em CPU permanece adiado (83,0 °C no `Package id 0`, limite `high = 85,0 °C`); o treino pesado foi para a GPU/CUDA.
+Avaliar o pré-treino 16k (~41,9M parâmetros) que já rodou de 260M a 400M em CUDA com data parallel em 2 GPUs (17.260 s / ~4h47m40s; ganho de velocidade medido de ~1,8x) e preparar os marcos de 270M–400M no Hugging Face. O holdout congelado já foi medido com `--eval-only` (260M/270M/280M/400M: loss/token 7,13472 → 6,84047; ppl 1254,79 → 934,927), mostrando melhora monotônica, mas a geração segue incoerente e as perdas absolutas ainda são altas. A geração do checkpoint de 400M já foi exercitada (3 prompts fixos, 50 tokens) e segue incoerente; o próximo passo é decidir a continuidade do treino. O paralelismo multi-thread em CPU permanece adiado (83,0 °C no `Package id 0`, limite `high = 85,0 °C`); o treino pesado foi para a GPU/CUDA.
 
 Sem pular direto para "vou treinar minha própria superinteligência neste notebook de 16 GB de RAM". Eu gosto de ambição. Gosto ainda mais de planos que cabem na máquina.
 
@@ -661,9 +661,20 @@ melhora sustentada. O holdout congelado (`mix_holdout.txt`, 1.370 sequências,
 
 A melhora é monotônica de 260M a 400M (loss/token −0,29425, ~4,1%;
 perplexidade −25,5%), mas as perdas absolutas ainda são altas (ppl ~935 em
-400M) e as amostras de geração do fim do log continuam incoerentes; a
+400M) e a geração do checkpoint de 400M continua incoerente (ver abaixo); a
 qualidade de diálogo segue não concluída. Detalhes em
 [`docs/arquitetura/pretreino_16k_shards.md`](docs/arquitetura/pretreino_16k_shards.md).
+
+**Geração exercitada no marco de 400M:** com `ckpt_tok000400002410.bin` e o
+vocabulário BPE 16k, os três prompts fixos (`Oi Natacha`, `Como vai`, `O que
+você acha`, limite de 50 tokens) repetem o prompt e continuam com fragmentos
+soltos de português — incluindo trechos jurídicos como `NO RECURSO
+EXTRAORDINÁRIO COM AGRAVO REGIMENTAL EM` — misturados a tokens Unicode raros ou
+estrangeiros (coreano, japonês, chinês, tibetano, cingalês, georgiano,
+cuneiforme, emoji) e pontuação quebrada. `Oi Natacha` e `O que você acha`
+compartilham o mesmo começo de continuação (`LÚCIA - ɚ(citar o juros de Mod...`),
+indicando baixa sensibilidade ao prompt. As amostras completas estão em
+[`docs/arquitetura/experimentos.md`](docs/arquitetura/experimentos.md).
 
 Dica da casa: antes de compilar, confira git status. Antes de treinar, confira os caminhos. Antes de culpar o compilador, leia a mensagem de erro inteira. Sim, inteira. Eu também queria que fosse só apertar Enter.
 

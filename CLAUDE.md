@@ -64,7 +64,11 @@ ctest --test-dir build
   `mix_holdout.txt` (1.370 seqs, 517.757 tokens): loss/token 7,13472 (260M) →
   7,06134 (270M) → 7,01155 (280M) → 6,84047 (400M); ppl 1254,79 → 1166 →
   1109,37 → 934,927 (melhora monotônica, −25,5%), com perdas absolutas ainda
-  altas; geração incoerente e qualidade de diálogo não concluída.
+  altas. A geração do checkpoint de 400M nos 3 prompts fixos (50 tokens, BPE
+  16k) foi exercitada em 30/12/2026 e continua incoerente: repete o prompt e
+  mistura fragmentos de português (inclusive jurídico) com tokens Unicode
+  raros/estrangeiros e pontuação quebrada; `Oi Natacha` e `O que você acha`
+  repetem o mesmo começo. Qualidade de diálogo não concluída.
 - Treino sequencial em CPU (1 thread) atinge 83,0 °C no `Package id 0` (limite
   `high = 85,0 °C`); multi-threading em CPU adiado. O treino pesado usa CUDA/GPU.
 

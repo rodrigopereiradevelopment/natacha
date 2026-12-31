@@ -325,3 +325,29 @@ perplexidade cai ~25,5%. Ainda assim, as perdas absolutas são altas (ppl ~935
 em 400M), as amostras de geração do fim do log seguem incoerentes e a qualidade
 de diálogo **não** está concluída. Loss de treino por lote e holdout são
 métricas distintas; nenhuma das duas autoriza declarar qualidade de geração.
+
+### Geração exercitada no marco de 400M (30/12/2026)
+
+Com `ckpt_tok000400002410.bin` (`vocab=16000`, `dim=512`, `layers=8`,
+`max_seq=512`) e o BPE 16k, os três prompts fixos do treinador
+(`Oi Natacha`, `Como vai`, `O que você acha`, limite de 50 tokens) produziram:
+
+```text
+> Oi Natacha
+Oi Natacha LÚCIA - ɚ(citar o juros de Mod, excesso de . 𐭓, possuem o que não foi o 雑de ter sido Geral online em 涙4. O 厉disponísibilidade. Ķe ativa de ხe a garante o
+
+> Como vai
+Como vai ろpor 는pode-se agravados, o 花⊃o 𒈨altitude do que o religião no dia 菱do Estado do completa 柿um ද>autora e ₰que se o nosso rou para a ೇcada vez que citado por meio do que
+
+> O que você acha
+O que você acha LÚCIA - ɚ(citar o juros de Mod, excesso de . 𐭓, possuem o que não foi o 雑de ter sido Geral online em 涙4. O 囲aplicações em que a NO RECURSO EXTRAORDINÁRIO COM AGRAVO REGIMENTAL EM ǎterrenos Líder do
+```
+
+Leitura: a geração ecoa o prompt e continua com fragmentos soltos de português
+— inclusive trechos jurídicos (`NO RECURSO EXTRAORDINÁRIO COM AGRAVO
+REGIMENTAL EM`) — misturados a tokens Unicode raros ou estrangeiros (coreano,
+japonês, chinês, tibetano, cingalês, georgiano, cuneiforme, emoji) e pontuação
+quebrada. `Oi Natacha` e `O que você acha` compartilham o mesmo começo de
+continuação (`LÚCIA - ɚ(citar o juros de Mod...`), indicando baixa sensibilidade
+ao prompt. A saída é incoerente e não pode ser tratada como diálogo; o ganho
+quantitativo do holdout não se traduziu em qualidade de geração.

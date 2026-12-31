@@ -1,8 +1,8 @@
 ARQUITETURA — PROJETO NATACHA
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 2.5 | Data: Dezembro/2026
-Documentos canônicos relacionados: REQUISITOS.md v3.2, ROADMAP.md v3.5, GLOSSARIO.md v2.4, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, REFERENCIAS.md v1.0
+Versão: 2.6 | Data: Dezembro/2026
+Documentos canônicos relacionados: REQUISITOS.md v3.2, ROADMAP.md v3.6, GLOSSARIO.md v2.5, CASA.md v2.1, FELIX.md v2.2, QUANTUM_THEORY.md v2.1, INTEGRACOES.md v3.1, PERSONALIDADE.md v3.1, FASE4.md v2.1, REFERENCIAS.md v1.0
 
 ---
 
@@ -157,8 +157,8 @@ FASE 7 — SLM (Small Language Model)
 · Ganho de velocidade medido em 2 GPUs: bloco 270M→280M em 19 min contra ~36 min por bloco em 1 GPU (~1,8x; teste isolado 1,75x–1,85x); sessão completa 260M→400M em 17.260 s (~20,5 min/10M em média; all-reduce P2P avg 35,8 ms em 47.863 passos); primeiro bloco 2 GPUs com partida de ~40–43 min
 · Loss de treino registrada no log (por lote): bloco 270M–280M com média ~6,656 (faixa 6,621–6,673); 400M com 6,656; sem melhora sustentada
 · Holdout medido em 2 GPUs (1.370 seqs, 517.757 tokens): loss/token 7,13472 (260M) → 7,06134 (270M) → 7,01155 (280M) → 6,84047 (400M); ppl 1254,79 → 1166 → 1109,37 → 934,927 — melhora monotônica, mas perdas absolutas ainda altas
-· Inferência local: chat já aceita o BPE 16k via `--vocab`, mas a qualidade de geração ainda é incoerente
-· Status: em andamento (RF-35, RF-36); holdout medido, geração ainda incoerente; qualidade de diálogo não concluída
+· Inferência local: chat já aceita o BPE 16k via `--vocab`, mas a qualidade de geração ainda é incoerente; no checkpoint de 400M, os 3 prompts fixos (50 tokens) repetem o prompt e misturam fragmentos de português (inclusive jurídico) com tokens Unicode raros/estrangeiros e pontuação quebrada
+· Status: em andamento (RF-35, RF-36); holdout medido, geração do checkpoint de 400M exercitada e ainda incoerente; qualidade de diálogo não concluída
 
 FASE 7.5 — MoE Hierárquica (8x8) e Expert de Identidade
 
@@ -545,8 +545,10 @@ Latência alvo: < 2 segundos do fim do input ao início da síntese (RNF-01).
   2 GPUs T4 (1.370 seqs, 517.757 tokens): loss/token 7,13472 (260M), 7,06134
   (270M), 7,01155 (280M), 6,84047 (400M); ppl 1254,79, 1166, 1109,37, 934,927
   (melhora monotônica, −25,5% de perplexidade). As perdas absolutas seguem
-  altas e a geração continua incoerente; não há conclusão de qualidade de
-  diálogo.
+  altas e a geração continua incoerente; no marco de 400M, os três prompts
+  fixos (50 tokens) repetem o prompt e misturam fragmentos de português
+  (inclusive jurídico) com tokens Unicode raros/estrangeiros e pontuação
+  quebrada; não há conclusão de qualidade de diálogo.
 · Referência detalhada: `docs/arquitetura/pretreino_16k_shards.md`; log bruto da
   sessão em `log360_400.txt` (não versionado).
 
@@ -769,7 +771,7 @@ Fase Entregável Documentos Status
 9 Sótão Quântico (Qiskit) RF-38.x Futura (desejável)
 10 LLM Completa — Visão de longo prazo
 
-Meta paralela: o holdout de 260M/270M/280M/400M já foi medido com `--eval-only` (melhora monotônica, mas perdas absolutas altas); avaliar a geração (ainda incoerente) antes de qualquer conclusão sobre qualidade. A loss de treino do bloco 270M–280M está registrada (média ~6,656). O paralelismo multi-thread em CPU segue adiado (83,0 °C no `Package id 0`, limite `high = 85,0 °C`); o treino pesado usa CUDA/GPU com data parallel de 1 ou 2 GPUs.
+Meta paralela: o holdout de 260M/270M/280M/400M já foi medido com `--eval-only` (melhora monotônica, mas perdas absolutas altas) e a geração do checkpoint de 400M foi exercitada (incoerente); nenhuma conclusão de qualidade de diálogo deve ser tirada antes de a geração melhorar. A loss de treino do bloco 270M–280M está registrada (média ~6,656). O paralelismo multi-thread em CPU segue adiado (83,0 °C no `Package id 0`, limite `high = 85,0 °C`); o treino pesado usa CUDA/GPU com data parallel de 1 ou 2 GPUs.
 
 ---
 

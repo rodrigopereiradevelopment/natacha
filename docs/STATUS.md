@@ -12,7 +12,7 @@ Estado real do documento em Dezembro/2026. Este arquivo lista o que está conclu
 | Fase 6 — Transformer | Concluída (pipeline) | Modelo completo com embeddings posicionais, cabeça de saída, treino, `--init-pesos` e checkpoints atômicos (`--save-every`); geração ainda incoerente |
 | Chat CLI (`chat_cli.cpp` / `natacha_chat`) | Concluída | C++17; leitura direta NATC v1 (`0x4E415443`), BPE v2 (8000 tokens), flags `--pesos/--vocab/--max-tokens/--temp/--top-k/--seed`, banner e validação de entrada |
 | Benchmark térmico / paralelismo CPU | Adiado nesta etapa | Treino sequencial (1 thread) atinge 83,0 °C no `Package id 0`; limite `high = 85,0 °C` da máquina. Multi-threading em CPU descartado por ora; treino pesado migrou para CUDA/GPU |
-| Fase 7 — SLM (Small Language Model) | Em andamento | Pré-treino 16k (`dim=512`, `layers=8`, `ff=2048`, `max_seq=512`, `heads=1`, ~41,9M parâmetros); piloto em CUDA/Kaggle rodou de 260M a 400M em 2 GPUs (17.260 s), gerando o checkpoint de 400M; holdout medido em 2 GPUs (loss/token 7,13472 → 6,84047; ppl 1254,79 → 934,927 de 260M a 400M), com melhora monotônica, mas geração ainda incoerente |
+| Fase 7 — SLM (Small Language Model) | Em andamento | Pré-treino 16k (`dim=512`, `layers=8`, `ff=2048`, `max_seq=512`, `heads=1`, ~41,9M parâmetros); piloto em CUDA/Kaggle rodou de 260M a 400M em 2 GPUs (17.260 s), gerando o checkpoint de 400M; holdout medido em 2 GPUs (loss/token 7,13472 → 6,84047; ppl 1254,79 → 934,927 de 260M a 400M), com melhora monotônica; geração do checkpoint de 400M exercitada em 3 prompts fixos e ainda incoerente |
 | Tokenizer BPE 16k (pré-treino) | Concluída | `vocab_16k.json` com `unk=0, bos=1, eos=2, pad=3, user=4, assistant=5`; treinado em amostra de 399,8 MB (Carolina 55% + Madras1 real 45%) |
 | Paridade C++ ↔ sentencepiece | Concluída | 99,998% (631.048/631.059 linhas idênticas); NFKC próprio em `src/embeddings/nfkc.hpp` com tabelas geradas |
 | Corpus de pré-treino 1,5B tokens | Concluído (dados fora do Git) | `dados/corpus_mix/mix_treino.txt`: 3.964.434 linhas, 846.377.277 palavras, ~1.500.000.000 tokens; boilerplate 1,05%; duplicatas 0,255% |
@@ -70,7 +70,7 @@ Fontes: Carolina (wik/leg/jud/uni/soc/pub) 55% + Madras1 real filtrado 45%; `dat
 - Retomada oficial no Kaggle: `ckpt_tok000260001328.bin` + `estado.json` de 260M; usar `MAX_TOKENS=400000000` para seguir até 400M.
 - Desempenho de velocidade medido por bloco de 10M em `--gpus 2 --batch 8` global (sem mudança nos gates): 240M→250M ~36 min em 1 GPU (2.128 s), 250M→260M ~36 min em 1 GPU, 260M→270M <20 min em 2 GPUs e 270M→280M 19 min em 2 GPUs — ganho de velocidade ~1,8x, batendo com o teste isolado (1,75x–1,85x). O custo de partida do primeiro bloco em 2 GPUs foi ~40–43 min (compilação `nvcc`, gates P2–P9, download/carga do checkpoint).
 - Sessão completa 260M→400M (Dezembro/2026, log bruto em `log360_400.txt`, não versionado): 140.001.082 tokens em 17.260 s (~4h47m40s; ~20,5 min/10M; ~8.111 tokens/s), em `--gpus 2`, sem quedas ou reinícios; all-reduce P2P avg 35,8 ms (max 36,3 ms) em 47.863 passos. Checkpoint de 400M (`ckpt_tok000400002410.bin`) e `final.bin` salvos; rotação local com 380M, 390M e 400M. A projeção de ~4h cumpriu-se como ~4h48 para 140M tokens; a cota do Kaggle é de 30h/semana.
-- Loss de treino registrada no log (por lote, `batch=8`): bloco 270M–280M com média ~6,656 (faixa 6,621–6,673; último lote 6,673); bloco 260M–270M ~6,601; marcos: 270M 6,621, 280M 6,673, 300M 6,676, 350M 6,660, 400M 6,656. Não houve melhora sustentada e as amostras de geração do fim do log continuam incoerentes.
+- Loss de treino registrada no log (por lote, `batch=8`): bloco 270M–280M com média ~6,656 (faixa 6,621–6,673; último lote 6,673); bloco 260M–270M ~6,601; marcos: 270M 6,621, 280M 6,673, 300M 6,676, 350M 6,660, 400M 6,656. Não houve melhora sustentada e as amostras de geração do fim do log continuam incoerentes. A geração do checkpoint de 400M nos 3 prompts fixos (50 tokens) também segue incoerente: fragmentos de português (inclusive jurídico) misturados a tokens Unicode raros/estrangeiros e pontuação quebrada; `Oi Natacha` e `O que você acha` repetem o mesmo começo de continuação.
 - Holdout medido em 30/12/2026 com `--eval-only` em 2 GPUs Tesla T4 sobre `mix_holdout.txt` (1.370 sequências válidas, 517.757 tokens):
 
 | Checkpoint | Loss/token | Perplexidade | Loss/sequência |
@@ -80,7 +80,7 @@ Fontes: Carolina (wik/leg/jud/uni/soc/pub) 55% + Madras1 real filtrado 45%; `dat
 | `ckpt_tok000280000570.bin` (280M) | 7,01155 | 1109,37 | 6,99173 |
 | `ckpt_tok000400002410.bin` (400M) | 6,84047 | 934,927 | 6,82166 |
 
-  A melhora é monotônica de 260M a 400M (loss/token −0,29425, ~4,1%; perplexidade −25,5%), mas as perdas absolutas ainda são altas (ppl ~935 em 400M) e as amostras de geração do fim do log continuam incoerentes; não há conclusão de qualidade de diálogo.
+  A melhora é monotônica de 260M a 400M (loss/token −0,29425, ~4,1%; perplexidade −25,5%), mas as perdas absolutas ainda são altas (ppl ~935 em 400M) e a geração do checkpoint de 400M continua incoerente; não há conclusão de qualidade de diálogo.
 
 ### Tokenizer e paridade
 

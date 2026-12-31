@@ -217,7 +217,12 @@ tokens) foi medido com `--eval-only` em 2 GPUs Tesla T4:
 
 A melhora é monotônica de 260M a 400M (loss/token −0,29425, ~4,1%;
 perplexidade −25,5%), mas as perdas absolutas ainda são altas (ppl ~935 em
-400M) e a geração segue incoerente; não há conclusão de qualidade de diálogo.
+400M) e a geração segue incoerente. Com `ckpt_tok000400002410.bin` e BPE 16k,
+os três prompts fixos (50 tokens) repetem o prompt e misturam fragmentos de
+português (inclusive jurídico) com tokens Unicode raros/estrangeiros e
+pontuação quebrada; `Oi Natacha` e `O que você acha` repetem o mesmo começo de
+continuação. Amostras completas em
+`docs/arquitetura/experimentos.md`. Não há conclusão de qualidade de diálogo.
 
 ## Kaggle
 
@@ -251,6 +256,8 @@ foi executada até 400M em `GPUS=2` (17.260 s, ~4h47m40s), gerando o checkpoint
 de 400M e `final.bin`, com os marcos de 270M–400M no Hugging Face. O holdout de
 260M/270M/280M/400M foi medido com `--eval-only` em 2 GPUs (loss/token 7,13472
 → 7,06134 → 7,01155 → 6,84047; ppl 1254,79 → 1166 → 1109,37 → 934,927), com
-melhora monotônica. A loss absoluta segue alta e as respostas continuam
-incoerentes; a qualidade de geração não está concluída. A loss de treino do
-bloco 270M–280M foi registrada (média ~6,656; faixa 6,621–6,673).
+melhora monotônica. A loss absoluta segue alta e a geração do checkpoint de
+400M nos três prompts fixos (50 tokens) continua incoerente (fragmentos de
+português + tokens Unicode raros/estrangeiros); a qualidade de geração não está
+concluída. A loss de treino do bloco 270M–280M foi registrada (média ~6,656;
+faixa 6,621–6,673).

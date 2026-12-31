@@ -137,7 +137,12 @@ PRETOK_DIR=/kaggle/input/natacha-pretok-16k GPUS=2 MAX_TOKENS=400000000 \
   2 GPUs T4 sobre `mix_holdout.txt` (1.370 seqs, 517.757 tokens): loss/token
   7,13472 (260M) → 7,06134 (270M) → 7,01155 (280M) → 6,84047 (400M); ppl
   1254,79 → 1166 → 1109,37 → 934,927 (melhora monotônica, −25,5%). Perdas
-  absolutas ainda altas e geração incoerente; não declarar qualidade de diálogo
+  absolutas ainda altas e geração incoerente. A geração do checkpoint de 400M
+  nos 3 prompts fixos (50 tokens, BPE 16k) foi exercitada em 30/12/2026:
+  repete o prompt e mistura fragmentos de português (inclusive jurídico) com
+  tokens Unicode raros/estrangeiros (coreano, japonês, chinês, tibetano,
+  cingalês, georgiano, cuneiforme, emoji) e pontuação quebrada; `Oi Natacha` e
+  `O que você acha` repetem o mesmo começo. Não declarar qualidade de diálogo
   alcançada.
 - Marcos de 270M–400M vão para o Hugging Face via
   `scripts/treino/subir_marcos_hf.py`; o piloto/retomada no Kaggle roda por

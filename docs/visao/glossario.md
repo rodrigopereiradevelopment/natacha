@@ -3,8 +3,8 @@ GLOSSÁRIO — PROJETO NATACHA
 Documento de Referência Terminológica
 
 Sistema: Natacha — Inteligência Artificial com Arquitetura de Alma
-Versão: 2.4 | Data: Dezembro/2026
-Documentos canônicos relacionados: REQUISITOS.md v3.2, ROADMAP.md v3.5
+Versão: 2.5 | Data: Dezembro/2026
+Documentos canônicos relacionados: REQUISITOS.md v3.2, ROADMAP.md v3.6
 
 ---
 
@@ -196,7 +196,7 @@ Batch (Lote)
 Subconjunto do dataset processado em uma iteração de treinamento.
 
 Data Parallel (DP)
-Estratégia de treino em que cada GPU replica o modelo e processa parte do lote global, somando os gradientes por all-reduce antes de um único passo do otimizador. Na Natacha, `--gpus 2` usa batch global 8 (4 sequências por GPU), exige batch divisível por 2 e mediu ganho de velocidade de ~1,8x no bloco 270M→280M (19 min contra ~36 min em 1 GPU); a sessão completa 260M→400M (140M tokens) levou 17.260 s (~4h47m40s; ~20,5 min/10M em média), com all-reduce P2P avg 35,8 ms em 47.863 passos. O holdout de 260M/270M/280M/400M medido em 2 GPUs melhorou monotonicamente (ppl 1254,79 → 934,927), mas a geração segue incoerente. O campo `gpus` em `estado.json` registra o modo usado.
+Estratégia de treino em que cada GPU replica o modelo e processa parte do lote global, somando os gradientes por all-reduce antes de um único passo do otimizador. Na Natacha, `--gpus 2` usa batch global 8 (4 sequências por GPU), exige batch divisível por 2 e mediu ganho de velocidade de ~1,8x no bloco 270M→280M (19 min contra ~36 min em 1 GPU); a sessão completa 260M→400M (140M tokens) levou 17.260 s (~4h47m40s; ~20,5 min/10M em média), com all-reduce P2P avg 35,8 ms em 47.863 passos. O holdout de 260M/270M/280M/400M medido em 2 GPUs melhorou monotonicamente (ppl 1254,79 → 934,927), mas a geração do checkpoint de 400M continua incoerente (3 prompts fixos, 50 tokens). O campo `gpus` em `estado.json` registra o modo usado.
 
 Checkpoint NATC v1
 Ponto de salvamento binário do Transformer (formato NATC v1, `magic 0x4E415443`). Na config de pré-treino 16k (`dim=512`, `layers=8`, `max_seq=512`, `ff=2048`), cada checkpoint tem `335.059.080` bytes (o formato ainda grava em `double`). O `--keep 3` mantém os três últimos em disco e os marcos maiores são enviados ao Hugging Face.
@@ -254,7 +254,7 @@ LLM (Large Language Model)
 Modelo de linguagem de grande escala. Gera texto, prediz próxima palavra, entende contexto. A Natacha visa escalar até se tornar uma LLM.
 
 SLM (Small Language Model)
-Modelo de linguagem reduzido (10M–50M de parâmetros). Projetado para rodar localmente com baixo consumo de memória. É a Fase 7 da Natacha, em andamento: o pré-treino 16k (~41,9M parâmetros) rodou de 260M a 400M em CUDA/Kaggle com 2 GPUs (checkpoint de 400M gerado). O holdout medido em 2 GPUs melhorou monotonicamente (loss/token 7,13472 → 6,84047; ppl 1254,79 → 934,927 de 260M a 400M), mas as perdas absolutas seguem altas e a qualidade de geração continua incoerente.
+Modelo de linguagem reduzido (10M–50M de parâmetros). Projetado para rodar localmente com baixo consumo de memória. É a Fase 7 da Natacha, em andamento: o pré-treino 16k (~41,9M parâmetros) rodou de 260M a 400M em CUDA/Kaggle com 2 GPUs (checkpoint de 400M gerado). O holdout medido em 2 GPUs melhorou monotonicamente (loss/token 7,13472 → 6,84047; ppl 1254,79 → 934,927 de 260M a 400M), mas as perdas absolutas seguem altas. A geração do checkpoint de 400M foi exercitada em 3 prompts fixos (50 tokens) e continua incoerente: fragmentos de português (inclusive jurídico) + tokens Unicode raros/estrangeiros e pontuação quebrada; a qualidade de diálogo não foi alcançada.
 
 MoE Hierárquica 8x8
 Arquitetura de Mixture of Experts esparsa com 8 macro-experts e 8 sub-experts por macro (64 experts no total). Permite 7B de parâmetros totais com ~1,5B ativos por token. O roteador primário seleciona o macro-expert e os roteadores secundários selecionam os sub-experts.
