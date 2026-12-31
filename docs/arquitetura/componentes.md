@@ -510,7 +510,20 @@ Latência alvo: < 2 segundos do fim do input ao início da síntese (RNF-01).
   ~41,9M parâmetros.
 · Gates P2–P9 (`--gates-only`): comparam GPU ↔ Eigen antes de treinar e
   abortam em divergência. O P8 (acumulação) usa piso float32 de `1e-3`; as
-  tolerâncias estritas `1e-6/1e-5/1e-5` ficam como diagnóstico.
+  tolerâncias estritas `1e-6/1e-5/1e-5` ficam como diagnóstico. Os gates CUDA
+  perturbam todos os biases `Linear` para valores não nulos (e restauram depois)
+  para cobrir o uso de biases q/k/v. Antes dos gates roda o gate CPU
+  `cpu_verify_grad_numerico()` (diferença central em todos os tensores,
+  inclusive `lm_head`, atenção com biases, `out_proj`, GELU pré e LayerNorm),
+  que independe de GPU.
+· Correções de treino R1–R4 (CPU e CUDA): `d_ctx = d_res1 * Wo` antes da
+  atenção; GELU backward usa o pré-GELU salvo; biases q/k/v aplicados no
+  forward e acumulados em `dbq/dbk/dbv` (NATC v1 preservado); `lm_head.dW/db`
+  acumulados e atualizados pelo SGD. Validação no host: gate numérico OK e
+  overfit em lote fixo (8 seqs, 2L/64d/ff128/seq16, lr 3e-4, seed 42) de
+  9,688 → 8,319 em 300 épocas. Gates CUDA P2–P9 devem ser reexecutados em
+  ambiente com `nvcc`/GPU; os checkpoints 260M–400M foram treinados antes das
+  correções.
 · Avaliação: `--eval-only --pesos CKPT.bin --holdout ARQ` roda até 2 GPUs e cai
   para CPU com `--eval-cpu`; o holdout congelado é
   `dados/corpus_mix/mix_holdout.txt` (1.370 linhas, 282.350 palavras, 1,8 MB).

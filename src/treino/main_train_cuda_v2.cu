@@ -375,6 +375,7 @@ struct CudaModelBuffers {
     float *d_saved_ctx         = nullptr;  // [layers][s][dim]  (A*V)
     float *d_saved_res1        = nullptr;  // [layers][s][dim]
     float *d_saved_ln2_out     = nullptr;  // [layers][s][dim]
+    float *d_saved_hidden_pre  = nullptr;  // [layers][s][ff]   (pre-GELU, R2)
     float *d_saved_hidden_gelu = nullptr;  // [layers][s][ff]   (pos-GELU)
     float *d_saved_Q           = nullptr;  // [layers][H][s][dh]
     float *d_saved_K           = nullptr;  // [layers][H][s][dh]
@@ -982,6 +983,40 @@ inline float gelu_grad(float x) {
            (1.0f + 3.0f * 0.044715f * x * x);
 }
 
+// Atenção causal single-head em double, com biases q/k/v (R3).
+// Mantém a convenção histórica do trainer: Q = X*Wq + bq (sem transpor W),
+// igual a attention_eigen::forward, mas aplicando os biases do checkpoint
+// NATC v1. Usada tanto pelo forward CPU quanto pela referência dos gates.
+inline Eigen::MatrixXd attention_forward_bias_cpu(
+    const Eigen::MatrixXd& input,
+    const Eigen::MatrixXd& Wq, const Eigen::VectorXd& bq,
+    const Eigen::MatrixXd& Wk, const Eigen::VectorXd& bk,
+    const Eigen::MatrixXd& Wv, const Eigen::VectorXd& bv,
+    attention_eigen::Cache& cache) {
+    cache.input = input;
+    cache.seq_len = static_cast<int>(input.rows());
+    cache.d_model = static_cast<int>(input.cols());
+    cache.d_k = static_cast<int>(Wq.cols());
+    cache.d_v = static_cast<int>(Wv.cols());
+
+    cache.Q = input * Wq;
+    cache.K = input * Wk;
+    cache.V = input * Wv;
+    for (int i = 0; i < cache.seq_len; ++i) {
+        cache.Q.row(i) += bq.transpose();
+        cache.K.row(i) += bk.transpose();
+        cache.V.row(i) += bv.transpose();
+    }
+
+    cache.S = (cache.Q * cache.K.transpose()) /
+              std::sqrt(static_cast<double>(cache.d_k));
+    for (int i = 0; i < cache.seq_len; ++i)
+        for (int j = i + 1; j < cache.seq_len; ++j)
+            cache.S(i, j) = -1e9;
+    cache.A = attention_eigen::softmax_estavel(cache.S);
+    return cache.A * cache.V;
+}
+
 inline void softmax_row(VectorXf& v) {
     float m = v.maxCoeff();
     VectorXf e = (v.array() - m).exp();
@@ -1115,7 +1150,7 @@ struct Block {
 
     // caches para backward
     MatrixXf cached_X, cached_ln1_out, cached_attn_out, cached_residual1;
-    MatrixXf cached_ln2_out, cached_hidden, cached_ff_out;
+    MatrixXf cached_ln2_out, cached_hidden, cached_hidden_pre, cached_ff_out;
     Cache attn_cache;
 
     Block(int d, int ff) : dim(d), ff_dim(ff),
@@ -1126,11 +1161,15 @@ struct Block {
         cached_X = X;
         MatrixXf ln1o = ln1.forward(X);
         cached_ln1_out = ln1o;
-        // Ponte float32 -> double: attention_eigen (referencia validada da
-        // Fase 5) continua em double; o modelo agora e float32.
-        MatrixXf attn = attention_eigen::forward(
-            ln1o.cast<double>(), q_proj.W.cast<double>(),
-            k_proj.W.cast<double>(), v_proj.W.cast<double>(),
+        // Ponte float32 -> double: atencao em double (referencia da Fase 5),
+        // agora com os biases q/k/v do checkpoint NATC v1 (R3).
+        Eigen::VectorXd bq = q_proj.b.col(0).cast<double>();
+        Eigen::VectorXd bk = k_proj.b.col(0).cast<double>();
+        Eigen::VectorXd bv = v_proj.b.col(0).cast<double>();
+        MatrixXf attn = attention_forward_bias_cpu(
+            ln1o.cast<double>(), q_proj.W.cast<double>(), bq,
+            k_proj.W.cast<double>(), bk,
+            v_proj.W.cast<double>(), bv,
             attn_cache).cast<float>();
         cached_attn_out = attn;
         attn = out_proj.forward(attn);
@@ -1139,6 +1178,7 @@ struct Block {
         MatrixXf ln2o = ln2.forward(res1);
         cached_ln2_out = ln2o;
         MatrixXf hid = fc1.forward(ln2o);
+        cached_hidden_pre = hid;  // R2: guarda o valor pre-GELU
         for (int i = 0; i < hid.rows(); ++i)
             for (int j = 0; j < hid.cols(); ++j)
                 hid(i, j) = gelu(hid(i, j));
@@ -1158,10 +1198,10 @@ struct Block {
         // d_hidden = d_ff_out * fc2.W  [seq, dim] * [dim, ff_dim] = [seq, ff_dim]
         MatrixXf d_hidden;
         fc2.backward(cached_hidden, d_ff_out, d_hidden);
-        // gelu backward (elemento a elemento)
+        // gelu backward (elemento a elemento) sobre o valor pre-GELU (R2)
         for (int i = 0; i < d_hidden.rows(); ++i)
             for (int j = 0; j < d_hidden.cols(); ++j)
-                d_hidden(i, j) *= gelu_grad(cached_hidden(i, j));
+                d_hidden(i, j) *= gelu_grad(cached_hidden_pre(i, j));
 
         // --- fc1 backward: fc1(ln2o) = hidden [seq, ff_dim] ---
         // d_ln2o = d_hidden * fc1.W  [seq, ff_dim] * [ff_dim, dim] = [seq, dim]
@@ -1175,8 +1215,14 @@ struct Block {
             for (int j = 0; j < dim; ++j)
                 d_res1(i, j) += d_res1b(i, j);
 
+        // --- out_proj backward (R1) ---
+        // forward: attn = ctx * Wo^T + bo; d_ctx = d_attn_out * Wo.
+        MatrixXf d_attn_out = d_res1;
+        MatrixXf d_attn = d_attn_out * out_proj.W;
+        out_proj.dW += d_attn_out.transpose() * cached_attn_out;
+        out_proj.db += d_attn_out.colwise().sum().transpose();
+
         // --- attention backward ---
-        MatrixXf d_attn = d_res1;
         Eigen::MatrixXd d_attn_d = d_attn.cast<double>();
         Eigen::MatrixXd dWq_d(dim, dim), dWk_d(dim, dim), dWv_d(dim, dim);
         attention_eigen::backward(d_attn_d, attn_cache, dWq_d, dWk_d, dWv_d);
@@ -1196,15 +1242,13 @@ struct Block {
                         + dK * k_proj.W.transpose()
                         + dV * v_proj.W.transpose();
 
-        // acumula gradientes dos pesos de atenção
+        // acumula gradientes dos pesos e biases de atenção (R3)
         q_proj.dW += dWq;
         k_proj.dW += dWk;
         v_proj.dW += dWv;
-        // out_proj: dW_out = d_attn^T * attn_out_forward
-        MatrixXf attn_out_fwd = (attn_cache.A * attn_cache.V).cast<float>();
-        MatrixXf dWout = d_attn.transpose() * attn_out_fwd;
-        out_proj.dW += dWout;
-        out_proj.db += d_attn.colwise().sum().transpose();
+        q_proj.db += dQ_d.colwise().sum().transpose().cast<float>();
+        k_proj.db += dK_d.colwise().sum().transpose().cast<float>();
+        v_proj.db += dV_d.colwise().sum().transpose().cast<float>();
 
         // --- ln1 backward ---
         MatrixXf d_X;
@@ -1283,6 +1327,8 @@ struct Model {
         for (int i = 0; i < L; ++i) blocks.emplace_back(d, ff_dim);
     }
 
+    MatrixXf cached_final_h;  // R4: entrada do lm_head no ultimo forward_sequence
+
     std::vector<VectorXf> forward_sequence(const std::vector<int>& ids) {
         int s = ids.size();
         MatrixXf X(s, dim);
@@ -1293,6 +1339,7 @@ struct Model {
         MatrixXf h = X;
         for (auto& blk : blocks) h = blk.forward(h);
         h = final_ln.forward(h);
+        cached_final_h = h;
         MatrixXf logits = lm_head.forward(h);
         std::vector<VectorXf> out;
         for (int i = 0; i < s - 1; ++i) out.push_back(logits.row(i).transpose());
@@ -1332,8 +1379,12 @@ struct Model {
         }
         MatrixXf d_h(s, dim);
         d_h.setZero();
-        for (int i = 0; i < s - 1; ++i)
+        for (int i = 0; i < s - 1; ++i) {
+            // R4: acumula lm_head.dW/db com a entrada final salva no forward.
+            lm_head.dW += grad_logits[i] * cached_final_h.row(i);
+            lm_head.db += grad_logits[i];
             d_h.row(i) += grad_logits[i].transpose() * lm_head.W;
+        }
         MatrixXf d_hln;
         final_ln.backward(d_h, d_hln);
         MatrixXf d_prev = d_hln;
@@ -1813,6 +1864,174 @@ struct Model {
         return true;
     }
 };
+
+// ============================================================================
+// [GRAD] Gate de gradiente numerico no caminho CPU
+// ============================================================================
+// Cobre os caminhos que os gates de paridade P2-P9 nao conseguiam validar
+// sozinhos por compartilharem bugs entre CPU e GPU: lm_head (dW/db, R4),
+// out_proj no dX (R1), GELU pre-GELU (R2), biases q/k/v no forward/backward
+// (R3), alem de embeddings, LayerNorm, fc1/fc2 e final_ln.
+// Compara o gradiente analitico de Model::compute_loss_and_backward com
+// diferenca central (h=1e-3) sobre eval_loss, num modelo pequeno.
+static bool cpu_verify_grad_numerico() {
+    const int V = 7, d = 4, L = 2, ms = 4, ff = 6;
+    Model m(V, d, L, ms, ff, 1);
+    // Escala dos embeddings maior que o init 0.02 para o LN nao amplificar
+    // demais perturbacoes de diferenca finita.
+    m.emb *= 10.0f;
+    m.pos_emb *= 10.0f;
+
+    auto fill_m = [](Eigen::MatrixXf& x, float base, float amp, int salt) {
+        for (int i = 0; i < x.rows(); ++i)
+            for (int j = 0; j < x.cols(); ++j)
+                x(i, j) = base + amp * std::sin(
+                    static_cast<float>((i + 1) * (j + 3) + salt) * 1.37f);
+    };
+    auto fill_v = [](Eigen::VectorXf& v, float base, float amp, int salt) {
+        for (int i = 0; i < v.size(); ++i)
+            v(i) = base + amp * std::sin(
+                static_cast<float>((i + 1) + salt) * 1.91f);
+    };
+
+    fill_m(m.lm_head.b, 0.02f, 0.03f, 1);
+    fill_v(m.final_ln.g, 1.0f, 0.15f, 2);
+    fill_v(m.final_ln.beta, 0.01f, 0.04f, 3);
+    for (int l = 0; l < L; ++l) {
+        auto& b = m.blocks[l];
+        fill_m(b.q_proj.b, 0.01f, 0.04f, 10 + 11 * l);
+        fill_m(b.k_proj.b, -0.01f, 0.03f, 20 + 11 * l);
+        fill_m(b.v_proj.b, 0.02f, 0.05f, 30 + 11 * l);
+        fill_m(b.out_proj.b, 0.01f, 0.04f, 40 + 11 * l);
+        fill_m(b.fc1.b, 0.0f, 0.05f, 50 + 11 * l);
+        fill_m(b.fc2.b, 0.0f, 0.03f, 60 + 11 * l);
+        fill_v(b.ln1.g, 1.0f, 0.15f, 70 + 11 * l);
+        fill_v(b.ln1.beta, 0.01f, 0.03f, 80 + 11 * l);
+        fill_v(b.ln2.g, 1.0f, 0.15f, 90 + 11 * l);
+        fill_v(b.ln2.beta, 0.01f, 0.03f, 100 + 11 * l);
+    }
+
+    const std::vector<int> ids = {0, 1, 2, 3};
+    m.zero_grad();
+    const float loss_avg = m.compute_loss_and_backward(ids, 1.0f);
+    if (!std::isfinite(loss_avg)) {
+        std::cerr << "[GRAD] PERDA NAO FINITA no modelo do gate." << std::endl;
+        return false;
+    }
+
+    const float h = 1e-3f;
+    float worst_abs = 0.0f, worst_rel = 0.0f;
+    bool all_ok = true;
+    auto check_mat = [&](const char* name, Eigen::MatrixXf& P,
+                         const Eigen::MatrixXf& G) {
+        for (int i = 0; i < P.rows(); ++i) {
+            for (int j = 0; j < P.cols(); ++j) {
+                const float orig = P(i, j);
+                P(i, j) = orig + h;
+                long n1 = 0;
+                const float lp = m.eval_loss(ids, n1);
+                P(i, j) = orig - h;
+                long n2 = 0;
+                const float lm = m.eval_loss(ids, n2);
+                P(i, j) = orig;
+                const float num = (lp - lm) / (2.0f * h);
+                const float ana = G(i, j);
+                const float err = std::abs(num - ana);
+                const float rel = err / (1.0f + std::abs(num));
+                if (err > worst_abs) worst_abs = err;
+                if (rel > worst_rel) worst_rel = rel;
+                if (!std::isfinite(num) || !std::isfinite(ana) ||
+                    err > 1e-3f + 2e-3f * std::abs(num)) {
+                    if (all_ok) {
+                        std::cerr << "[GRAD] divergencia em " << name
+                                  << "(" << i << "," << j << "): num=" << num
+                                  << " ana=" << ana << " err=" << err
+                                  << std::endl;
+                    }
+                    all_ok = false;
+                }
+            }
+        }
+    };
+    auto check_vec = [&](const char* name, Eigen::VectorXf& P,
+                         const Eigen::VectorXf& G) {
+        for (int i = 0; i < P.size(); ++i) {
+            const float orig = P(i);
+            P(i) = orig + h;
+            long n1 = 0;
+            const float lp = m.eval_loss(ids, n1);
+            P(i) = orig - h;
+            long n2 = 0;
+            const float lm = m.eval_loss(ids, n2);
+            P(i) = orig;
+            const float num = (lp - lm) / (2.0f * h);
+            const float ana = G(i);
+            const float err = std::abs(num - ana);
+            const float rel = err / (1.0f + std::abs(num));
+            if (err > worst_abs) worst_abs = err;
+            if (rel > worst_rel) worst_rel = rel;
+            if (!std::isfinite(num) || !std::isfinite(ana) ||
+                err > 1e-3f + 2e-3f * std::abs(num)) {
+                if (all_ok) {
+                    std::cerr << "[GRAD] divergencia em " << name
+                              << "(" << i << "): num=" << num
+                              << " ana=" << ana << " err=" << err
+                              << std::endl;
+                }
+                all_ok = false;
+            }
+        }
+    };
+
+    check_mat("emb", m.emb, m.d_emb);
+    check_mat("pos_emb", m.pos_emb, m.d_pos);
+    for (int l = 0; l < L; ++l) {
+        auto& b = m.blocks[l];
+        char nm[64];
+        std::snprintf(nm, sizeof(nm), "b%d.q_proj.W", l);
+        check_mat(nm, b.q_proj.W, b.q_proj.dW);
+        std::snprintf(nm, sizeof(nm), "b%d.q_proj.b", l);
+        check_mat(nm, b.q_proj.b, b.q_proj.db);
+        std::snprintf(nm, sizeof(nm), "b%d.k_proj.W", l);
+        check_mat(nm, b.k_proj.W, b.k_proj.dW);
+        std::snprintf(nm, sizeof(nm), "b%d.k_proj.b", l);
+        check_mat(nm, b.k_proj.b, b.k_proj.db);
+        std::snprintf(nm, sizeof(nm), "b%d.v_proj.W", l);
+        check_mat(nm, b.v_proj.W, b.v_proj.dW);
+        std::snprintf(nm, sizeof(nm), "b%d.v_proj.b", l);
+        check_mat(nm, b.v_proj.b, b.v_proj.db);
+        std::snprintf(nm, sizeof(nm), "b%d.out_proj.W", l);
+        check_mat(nm, b.out_proj.W, b.out_proj.dW);
+        std::snprintf(nm, sizeof(nm), "b%d.out_proj.b", l);
+        check_mat(nm, b.out_proj.b, b.out_proj.db);
+        std::snprintf(nm, sizeof(nm), "b%d.fc1.W", l);
+        check_mat(nm, b.fc1.W, b.fc1.dW);
+        std::snprintf(nm, sizeof(nm), "b%d.fc1.b", l);
+        check_mat(nm, b.fc1.b, b.fc1.db);
+        std::snprintf(nm, sizeof(nm), "b%d.fc2.W", l);
+        check_mat(nm, b.fc2.W, b.fc2.dW);
+        std::snprintf(nm, sizeof(nm), "b%d.fc2.b", l);
+        check_mat(nm, b.fc2.b, b.fc2.db);
+        std::snprintf(nm, sizeof(nm), "b%d.ln1.g", l);
+        check_vec(nm, b.ln1.g, b.ln1.dg);
+        std::snprintf(nm, sizeof(nm), "b%d.ln1.beta", l);
+        check_vec(nm, b.ln1.beta, b.ln1.dbeta);
+        std::snprintf(nm, sizeof(nm), "b%d.ln2.g", l);
+        check_vec(nm, b.ln2.g, b.ln2.dg);
+        std::snprintf(nm, sizeof(nm), "b%d.ln2.beta", l);
+        check_vec(nm, b.ln2.beta, b.ln2.dbeta);
+    }
+    check_vec("final_ln.g", m.final_ln.g, m.final_ln.dg);
+    check_vec("final_ln.beta", m.final_ln.beta, m.final_ln.dbeta);
+    check_mat("lm_head.W", m.lm_head.W, m.lm_head.dW);
+    check_mat("lm_head.b", m.lm_head.b, m.lm_head.db);
+
+    std::cout << "[GRAD] CPU vs diferenca finita: max_abs=" << worst_abs
+              << " max_rel=" << worst_rel << " (tol abs 1e-3 / rel 2e-3) -> "
+              << (all_ok ? "OK" : "FALHOU") << std::endl;
+    return all_ok;
+}
+
 // CudaModelBuffers — definicoes (apos Model, para conter referencias a Model)
 // ============================================================================
 
@@ -2244,6 +2463,7 @@ void CudaModelBuffers::allocate_activations(int s) {
         cuda_malloc(&d_saved_ctx,         L * s * dim);
         cuda_malloc(&d_saved_res1,        L * s * dim);
         cuda_malloc(&d_saved_ln2_out,     L * s * dim);
+        cuda_malloc(&d_saved_hidden_pre,  L * s * ff_dim);
         cuda_malloc(&d_saved_hidden_gelu, L * s * ff_dim);
         cuda_malloc(&d_saved_Q,           L * s * dim);
         cuda_malloc(&d_saved_K,           L * s * dim);
@@ -2299,7 +2519,7 @@ void CudaModelBuffers::allocate_activations(int s) {
 
         bytes_saved = (size_t)sizeof(float) * (
             L * s * dim * 5 +          // X, ln1_out, ctx, res1, ln2_out
-            L * s * ff_dim +           // hidden_gelu
+            L * s * ff_dim * 2 +       // hidden_pre (R2), hidden_gelu
             L * s * dim * 3 +          // Q, K, V
             L * (size_t)n_heads * s * s +  // A
             L * s * 4 +                // medias/inv_std de LN1 e LN2
@@ -2357,6 +2577,7 @@ void CudaModelBuffers::free_activations() {
     cuda_free(reinterpret_cast<void*&>(d_saved_ctx));
     cuda_free(reinterpret_cast<void*&>(d_saved_res1));
     cuda_free(reinterpret_cast<void*&>(d_saved_ln2_out));
+    cuda_free(reinterpret_cast<void*&>(d_saved_hidden_pre));
     cuda_free(reinterpret_cast<void*&>(d_saved_hidden_gelu));
     cuda_free(reinterpret_cast<void*&>(d_saved_Q));
     cuda_free(reinterpret_cast<void*&>(d_saved_K));
@@ -2919,12 +3140,12 @@ __device__ __forceinline__ float gelu_grad_dev(float x) {
 }
 
 __global__ void gelu_backward_kernel(
-    const float* __restrict__ d_saved_gelu,
+    const float* __restrict__ d_saved_pre,
     float*      __restrict__ d_dY,
     int n) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= n) return;
-    const float x = static_cast<float>(d_saved_gelu[idx]);
+    const float x = static_cast<float>(d_saved_pre[idx]);
     d_dY[idx] *= static_cast<float>(gelu_grad_dev(x));
 }
 
@@ -3410,7 +3631,7 @@ __global__ void softmax_causal_rows_kernel(
 // [P3] Forward da atencao na GPU (H=1 fecha paridade com attention_eigen)
 // ============================================================================
 // Layout row-major -> col-major (mesma regra usada nas verificacoes):
-//   Q_h = X * W_h            (sem transpor e sem bias, como attention_eigen)
+//   Q_h = X * W_h + b_h      (sem transpor, com bias q/k/v; R3)
 //   S_h = Q_h K_h^T          (escala/mascara em kernel)
 //   ctx_h = A_h V_h          (escrito intercalado em [s][dim] com ldc=dim)
 //   out  = ctx * Wo^T + bo
@@ -3446,9 +3667,11 @@ void CudaModelBuffers::attention_forward_core(
     const auto& bb = block_bufs[layer];
     const float alpha = 1.0, beta = 0.0;
     const float sqrt_dh = sqrtf(static_cast<float>(dh));
+    const int blockSize = 256;
 
-    // 1) Q/K/V por head: C_rm[s][dh] = X_rm[s][d] * W_h[d][dh].
-    //    W_h = colunas [h*dh, (h+1)*dh) de W. Sem bias.
+    // 1) Q/K/V por head: C_rm[s][dh] = X_rm[s][d] * W_h[d][dh] + b_h (R3).
+    //    W_h = colunas [h*dh, (h+1)*dh) de W.
+    const int grid_bias_dh = (dh + blockSize - 1) / blockSize;
     for (int h = 0; h < H; ++h) {
         float* Qh = d_Q_out + (size_t)h * s * dh;
         float* Kh = d_K_out + (size_t)h * s * dh;
@@ -3459,16 +3682,22 @@ void CudaModelBuffers::attention_forward_core(
                                  bb.d_Wq + h * dh, d,
                                  d_input, d,
                                  &beta, Qh, dh));
+        add_bias_kernel<<<grid_bias_dh, blockSize>>>(Qh, bb.d_bq + h * dh, s, dh);
+        CUDA_CHECK(cudaGetLastError());
         CUBLAS_CHECK(cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_N,
                                  dh, s, d, &alpha,
                                  bb.d_Wk + h * dh, d,
                                  d_input, d,
                                  &beta, Kh, dh));
+        add_bias_kernel<<<grid_bias_dh, blockSize>>>(Kh, bb.d_bk + h * dh, s, dh);
+        CUDA_CHECK(cudaGetLastError());
         CUBLAS_CHECK(cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_N,
                                  dh, s, d, &alpha,
                                  bb.d_Wv + h * dh, d,
                                  d_input, d,
                                  &beta, Vh, dh));
+        add_bias_kernel<<<grid_bias_dh, blockSize>>>(Vh, bb.d_bv + h * dh, s, dh);
+        CUDA_CHECK(cudaGetLastError());
     }
 
     // 2) S_h = Q_h K_h^T (row-major [s][s] por head).
@@ -3485,7 +3714,6 @@ void CudaModelBuffers::attention_forward_core(
     }
 
     // Escala 1/sqrt(dh) + mascara causal (j > i -> -1e9).
-    const int blockSize = 256;
     const int total_scores = H * s * s;
     const int grid_scores = (total_scores + blockSize - 1) / blockSize;
     causal_scale_mask_kernel<<<grid_scores, blockSize>>>(
@@ -3588,6 +3816,7 @@ void CudaModelBuffers::forward_device(int s, cublasHandle_t handle) {
         float* ln1 = d_saved_ln1_out + (size_t)l * stride_dim;
         float* ctx = d_saved_ctx + (size_t)l * stride_dim;
         float* ln2 = d_saved_ln2_out + (size_t)l * stride_dim;
+        float* pre = d_saved_hidden_pre + (size_t)l * stride_ff;
         float* gelu = d_saved_hidden_gelu + (size_t)l * stride_ff;
         float* Q = d_saved_Q + (size_t)l * stride_dim;
         float* K = d_saved_K + (size_t)l * stride_dim;
@@ -3620,8 +3849,8 @@ void CudaModelBuffers::forward_device(int s, cublasHandle_t handle) {
             r, bb.d_g2, bb.d_beta2, ln2, ln2_mean, ln2_inv, s, dim);
         CUDA_CHECK(cudaGetLastError());
 
-        // [P5] fc1 + b1 -> GELU -> fc2 + b2; salva a saida pos-GELU.
-        feed_forward_core(l, s, ln2, d_hidden, gelu, d_ff_out, handle);
+        // [P5] fc1 + b1 -> GELU -> fc2 + b2; salva pre-GELU (R2) e pos-GELU.
+        feed_forward_core(l, s, ln2, pre, gelu, d_ff_out, handle);
 
         // residual final: out = r + ff_out (out != r, sem aliasing)
         residual_add_kernel<<<grid_total, blockSize>>>(
@@ -3765,11 +3994,9 @@ float CudaModelBuffers::eval_loss_device(int s) {
 // Ordem identica a Block::backward da referencia (main_train_eigen.cpp):
 //   fc2 -> GELU -> fc1 -> LN2 (+residuo) -> atencao (dV/dA/dS/dQ/dK)
 //   -> dWo/dbo -> LN1 (+residuo) -> proxima camada; ao final, embedding.
-// Replica os detalhes R1 (d_attn = d_res1, sem passar por Wo), R2
-// (gelu_grad sobre o valor pos-GELU salvo), R3 (dbq/dbk/dbv intocados) e R4
-// (a referencia nao atualiza lm_head.dW/db).
-// R1/R2/R4 sao bugs reais de treino da referencia; corrigi-los exige uma
-// mudanca conjunta CPU+GPU que quebra a paridade atual.
+// R1/R2/R3/R4 corrigidos em conjunto com a CPU: d_ctx passa por Wo, GELU
+// usa o valor pre-GELU salvo, q/k/v aplicam bias no forward e acumulam
+// dbq/dbk/dbv, e lm_head acumula dW/db.
 void CudaModelBuffers::backward_device(int s, cublasHandle_t handle) {
     if (s < 2) return;
     if (!backward_ready || saved_s != s) {
@@ -3808,13 +4035,11 @@ void CudaModelBuffers::backward_device(int s, cublasHandle_t handle) {
     const float sqrt_dh = sqrtf(static_cast<float>(dh));
 
     // ---------- lm_head ----------
+    // R4: dW += dlogits^T * final_h ; db += colsum(dlogits).
+    linear_dw_device(d_final_h, d_dlogits, d_dW_lm, s, d, V, handle);
+    linear_db_device(d_dlogits, d_db_lm, s, V);
     // dLn/dh = dlogits * W_lm.
     linear_dx_device(d_W_lm, d_dlogits, d_dout, s, d, V, 0.0, handle);
-    // R4: a referencia (Model::backward_sequence) NAO atualiza lm_head.dW/db;
-    // para paridade estrita eles ficam intocados (zero_grads_device e o
-    // contrato). E um bug real de treino, a ser corrigido junto com R1/R2.
-    (void)d_dW_lm;
-    (void)d_db_lm;
 
     // ---------- LayerNorm final ----------
     // dg/dbeta antes do dX (dX e escrito in-place em d_dout).
@@ -3835,6 +4060,7 @@ void CudaModelBuffers::backward_device(int s, cublasHandle_t handle) {
         const float* ctx     = d_saved_ctx + (size_t)l * stride_dim;
         const float* res1    = d_saved_res1 + (size_t)l * stride_dim;
         const float* ln2     = d_saved_ln2_out + (size_t)l * stride_dim;
+        const float* hidden_pre = d_saved_hidden_pre + (size_t)l * stride_ff;
         const float* gelu    = d_saved_hidden_gelu + (size_t)l * stride_ff;
         const float* Q       = d_saved_Q + (size_t)l * stride_dim;
         const float* K       = d_saved_K + (size_t)l * stride_dim;
@@ -3853,9 +4079,9 @@ void CudaModelBuffers::backward_device(int s, cublasHandle_t handle) {
         linear_dw_device(gelu, d_dout, bb.d_dW2, s, bb.ff_dim, d, handle);
         linear_db_device(d_dout, bb.d_db2, s, d);
 
-        // ---------- GELU (sobre o valor pos-GELU salvo; R2) ----------
+        // ---------- GELU (sobre o valor pre-GELU salvo; R2) ----------
         gelu_backward_kernel<<<grid_ff_total, blockSize>>>(
-            gelu, d_dhidden, total_ff);
+            hidden_pre, d_dhidden, total_ff);
         CUDA_CHECK(cudaGetLastError());
 
         // ---------- fc1 ----------
@@ -3879,13 +4105,23 @@ void CudaModelBuffers::backward_device(int s, cublasHandle_t handle) {
             res1, ln2_mean, ln2_inv, bb.d_g2, d_dln2_aux, d_dres1, s, d, 1);
         CUDA_CHECK(cudaGetLastError());
 
-        // ---------- atencao (d_attn = d_res1; R1) ----------
-        // dV = A^T * d_attn (d_dqkv = dV)
+        // ---------- out_proj (R1) ----------
+        // dWo += d_res1^T * ctx ; dbo += colsum(d_res1)
+        linear_dw_device(ctx, d_dres1, bb.d_dWo, s, d, d, handle);
+        linear_db_device(d_dres1, bb.d_dbo, s, d);
+        // d_ctx = d_res1 * Wo (reutiliza d_dout como workspace; apos LN2,
+        // d_dout so volta a ser usado no residual do LN1 no fim da camada).
+        linear_dx_device(bb.d_Wo, d_dres1, d_dout, s, d, d, 0.0, handle);
+
+        // ---------- atencao (d_attn = d_ctx em d_dout) ----------
+        // dV = A^T * d_ctx (d_dqkv = dV)
         CUBLAS_CHECK(cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
                                  dh, s, s, &alpha,
-                                 d_dres1, dh,
+                                 d_dout, dh,
                                  A, s,
                                  &beta0, d_dqkv, dh));
+        // R3: dbv += colsum(dV)
+        linear_db_device(d_dqkv, bb.d_dbv, s, dh);
         // dWv += ln1^T * dV (atencao usa W como [in][out]; dWv [dim][dh])
         CUBLAS_CHECK(cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
                                  dh, d, s, &alpha,
@@ -3899,11 +4135,11 @@ void CudaModelBuffers::backward_device(int s, cublasHandle_t handle) {
                                  d_dqkv, dh,
                                  &beta0, d_dln2_aux, d));
 
-        // dA = d_attn * V^T (d_dattn_S, row-major [s][s] para H=1)
+        // dA = d_ctx * V^T (d_dattn_S, row-major [s][s] para H=1)
         CUBLAS_CHECK(cublasSgemm(handle, CUBLAS_OP_T, CUBLAS_OP_N,
                                  s, s, dh, &alpha,
                                  Vv, dh,
-                                 d_dres1, dh,
+                                 d_dout, dh,
                                  &beta0, d_dattn_S, s));
         // dS = A * (dA - rowsum(dA*A)) / sqrt(dh), in-place.
         softmax_causal_backward_kernel<<<grid_hs, blockSize>>>(
@@ -3916,6 +4152,8 @@ void CudaModelBuffers::backward_device(int s, cublasHandle_t handle) {
                                  K, dh,
                                  d_dattn_S, s,
                                  &beta0, d_dqkv, dh));
+        // R3: dbq += colsum(dQ)
+        linear_db_device(d_dqkv, bb.d_dbq, s, dh);
         // dWq += ln1^T * dQ
         CUBLAS_CHECK(cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
                                  dh, d, s, &alpha,
@@ -3935,6 +4173,8 @@ void CudaModelBuffers::backward_device(int s, cublasHandle_t handle) {
                                  Q, dh,
                                  d_dattn_S, s,
                                  &beta0, d_dqkv, dh));
+        // R3: dbk += colsum(dK)
+        linear_db_device(d_dqkv, bb.d_dbk, s, dh);
         // dWk += ln1^T * dK
         CUBLAS_CHECK(cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
                                  dh, d, s, &alpha,
@@ -3947,11 +4187,6 @@ void CudaModelBuffers::backward_device(int s, cublasHandle_t handle) {
                                  bb.d_Wk, d,
                                  d_dqkv, dh,
                                  &beta1, d_dln2_aux, d));
-
-        // ---------- out_proj (sem dX; R1) ----------
-        // dWo += d_attn^T * ctx ; dbo += colsum(d_attn)
-        linear_dw_device(ctx, d_dres1, bb.d_dWo, s, d, d, handle);
-        linear_db_device(d_dres1, bb.d_dbo, s, d);
 
         // ---------- LN1 (+ residuo) ----------
         layernorm_grad_params_kernel<<<grid_dim, blockSize>>>(
@@ -4035,11 +4270,15 @@ static bool cuda_verify_p3_case(const Model& model, CudaModelBuffers& buffers,
     buffers.attention_forward_device(layer, s, handle);
     CUDA_CHECK(cudaDeviceSynchronize());
 
-    // ---------- Referencia Eigen ----------
+    // ---------- Referencia Eigen (com biases q/k/v; R3) ----------
     attention_eigen::Cache cache;
-    Eigen::MatrixXf ctx_cpu = attention_eigen::forward(
-        ln1_cpu.cast<double>(), blk.q_proj.W.cast<double>(),
-        blk.k_proj.W.cast<double>(), blk.v_proj.W.cast<double>(),
+    Eigen::VectorXd bq = blk.q_proj.b.col(0).cast<double>();
+    Eigen::VectorXd bk = blk.k_proj.b.col(0).cast<double>();
+    Eigen::VectorXd bv = blk.v_proj.b.col(0).cast<double>();
+    Eigen::MatrixXf ctx_cpu = attention_forward_bias_cpu(
+        ln1_cpu.cast<double>(), blk.q_proj.W.cast<double>(), bq,
+        blk.k_proj.W.cast<double>(), bk,
+        blk.v_proj.W.cast<double>(), bv,
         cache).cast<float>();
     Eigen::MatrixXf attn_cpu = blk.out_proj.forward(ctx_cpu);
 
@@ -4543,9 +4782,9 @@ static bool cuda_verify_p8(Model& model, CudaModelBuffers& buffers,
         return false;
     }
 
-    std::cout << "[P8] Nota de paridade: R1 (sem dX no out_proj), R2 (GELU "
-              << "grad pos-GELU), R3 (dbq/dbk/dbv) e R4 (lm_head.dW/db) sao "
-              << "replicados da referencia.\n";
+    std::cout << "[P8] Nota: R1 (out_proj no dX), R2 (GELU pre), R3 "
+              << "(biases q/k/v no forward/backward) e R4 (lm_head.dW/db) "
+              << "corrigidos em CPU+GPU; paridade compara os dois lados.\n";
 
     bool ok = true;
     auto make_long = [&](int n) {
@@ -6062,6 +6301,14 @@ int main(int argc, char** argv) {
 #endif
               << ")\n";
 
+    // [GRAD] Gate independente de gradiente numerico (CPU): cobre lm_head,
+    // atencao, biases q/k/v e GELU pre-GELU em qualquer build.
+    if (!cpu_verify_grad_numerico()) {
+        std::cerr << "[GRAD] Gate de gradiente numerico falhou; abortando."
+                  << std::endl;
+        return 1;
+    }
+
 #ifdef __CUDACC__
     // Inicializa contexto CUDA/cuBLAS e buffers de pesos/gradientes na VRAM.
     CudaContext cuda_ctx;
@@ -6069,6 +6316,33 @@ int main(int argc, char** argv) {
     buffers.allocate(model);
     buffers.upload_weights(model);
     cuda_round_trip_check(model, buffers);
+
+    // [GRAD-CUDA] Exercita biases nao nulos em todos os Linear para que
+    // P2-P9 cubram bias no forward/backward (R3) e lm_head.b (P6/P8/P9).
+    // Os valores originais (inclusive de checkpoint) sao restaurados depois.
+    std::vector<MatrixXf> bak_q(layers), bak_k(layers), bak_v(layers),
+                           bak_o(layers), bak_fc1(layers), bak_fc2(layers);
+    MatrixXf bak_lm_b = model.lm_head.b;
+    auto fill_bias_gate = [](MatrixXf& b, int salt) {
+        for (int i = 0; i < b.rows(); ++i)
+            b(i, 0) = 0.03f * std::sin(
+                static_cast<float>(i + 1) * 0.73f +
+                static_cast<float>(salt) * 1.17f);
+    };
+    for (int l = 0; l < layers; ++l) {
+        auto& blk = model.blocks[l];
+        bak_q[l] = blk.q_proj.b;   bak_k[l] = blk.k_proj.b;
+        bak_v[l] = blk.v_proj.b;   bak_o[l] = blk.out_proj.b;
+        bak_fc1[l] = blk.fc1.b;    bak_fc2[l] = blk.fc2.b;
+        fill_bias_gate(blk.q_proj.b, 1 + 6 * l);
+        fill_bias_gate(blk.k_proj.b, 2 + 6 * l);
+        fill_bias_gate(blk.v_proj.b, 3 + 6 * l);
+        fill_bias_gate(blk.out_proj.b, 4 + 6 * l);
+        fill_bias_gate(blk.fc1.b, 5 + 6 * l);
+        fill_bias_gate(blk.fc2.b, 6 + 6 * l);
+    }
+    fill_bias_gate(model.lm_head.b, 7 + 6 * layers);
+    buffers.upload_weights(model);
 
     // [P2]+[P6] Verificacao de paridade GPU vs CPU/Eigen com ids de teste.
     std::vector<int> test_ids = {tk.bos_id, 7406, 4, 1146, tk.eos_id};  // "1o lugar" aproximado
@@ -6115,6 +6389,17 @@ int main(int argc, char** argv) {
                   << std::endl;
         return 1;
     }
+
+    // Restaura os biases originais e reenvia o modelo para a GPU (P9 tambem
+    // altera pesos device durante o teste de SGD).
+    for (int l = 0; l < layers; ++l) {
+        auto& blk = model.blocks[l];
+        blk.q_proj.b = bak_q[l];   blk.k_proj.b = bak_k[l];
+        blk.v_proj.b = bak_v[l];   blk.out_proj.b = bak_o[l];
+        blk.fc1.b = bak_fc1[l];    blk.fc2.b = bak_fc2[l];
+    }
+    model.lm_head.b = bak_lm_b;
+    buffers.upload_weights(model);
 #endif  // __CUDACC__
 
     if (gates_only) {

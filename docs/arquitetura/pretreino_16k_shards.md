@@ -79,7 +79,7 @@ Flags novas:
 | `--state ARQ` | caminho do estado (default: `DIR/estado.json`) |
 | `--seed N` | semente do shuffle de shards/linhas |
 | `--gpus N` | treino em 1 (default) ou 2 GPUs (data parallel; exige `--batch` divisível por N) |
-| `--gates-only` | roda P2–P9 e sai sem treinar (só build CUDA) |
+| `--gates-only` | roda o gate numérico CPU e P2–P9 e sai sem treinar (só build CUDA) |
 
 O trainer confere `sha256(vocab_16k.json)` contra o manifesto; se o vocabulário
 mudou, aborta em vez de usar ids inconsistentes.

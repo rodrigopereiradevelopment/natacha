@@ -247,6 +247,16 @@ a qualidade de geração **não** está concluída (amostras ainda incoerentes).
   o cursor sem decodificar tokens (bit-a-bit em 1 GPU).
 - Gates P2–P9 (`--gates-only`): paridade GPU ↔ Eigen; P8 (acumulação) com piso
   float32 de `1e-3` (tolerâncias estritas `1e-6/1e-5/1e-5` apenas diagnóstico).
+  O gate CPU `cpu_verify_grad_numerico()` roda antes (diferença central em todos
+  os tensores) e cobre `lm_head`, atenção com biases q/k/v, `out_proj`, GELU
+  pré e LayerNorm; os gates CUDA usam biases `Linear` não nulos durante P2–P9.
+- Correções R1–R4 no trainer CPU/CUDA: `d_ctx` passa por `out_proj.W`; GELU
+  backward sobre o valor pré-GELU; biases q/k/v no forward e no backward;
+  `lm_head.dW/db` no backward/SGD. Validação host: overfit em 8 sequências
+  (2L/64d/ff128/seq16, lr 3e-4, seed 42) caiu 9,688 → 8,319 em 300 épocas
+  (antes ficava em platô). Os checkpoints 260M–400M existentes foram treinados
+  antes dessas correções; os gates CUDA P2–P9 precisam ser reexecutados com
+  `nvcc`/GPU.
 - Avaliação holdout na GPU: `--eval-only --pesos <ckpt> --holdout
   dados/corpus_mix/mix_holdout.txt`, até 2 GPUs, com fallback `--eval-cpu`.
 

@@ -121,6 +121,18 @@ PRETOK_DIR=/kaggle/input/natacha-pretok-16k GPUS=2 MAX_TOKENS=400000000 \
   divisível por 2), all-reduce do pool de gradientes via P2P ou host, um
   `sgd_step` por lote global. `estado.json` grava `gpus`. Teste isolado em
   `scripts/treino/test_dp_1v2.sh`.
+- Treinador v2 corrigido (Dezembro/2026) para R1–R4 em CPU e CUDA: R1 `d_ctx =
+  d_res1 * Wo` antes da atenção; R2 GELU backward sobre o valor pré-GELU; R3
+  biases q/k/v aplicados no forward e acumulados (`dbq/dbk/dbv`) no backward,
+  mantendo o formato NATC v1; R4 `lm_head.dW/db` acumulados no backward e
+  aplicados pelo SGD. Novo gate `cpu_verify_grad_numerico()` cobre todos os
+  tensores (inclusive q/k/v W+b, out_proj, fc1/fc2, LN e lm_head); gates CUDA
+  P2–P9 agora perturbam biases Linear para valores não nulos antes de rodar.
+  Validado no host: gate numérico OK (`max_abs=0.0018`) e overfit em lote fixo
+  (8 seqs, 2L/64d/ff128/seq16, lr 3e-4, seed 42) caiu 9,688 → 8,319 em 300
+  épocas (antes: platô). A execução dos gates CUDA P2–P9 com `nvcc`/GPU ainda
+  deve ser feita em ambiente CUDA; os checkpoints 260M–400M existentes foram
+  treinados antes dessas correções.
 - Fase 7 **em andamento**: pré-treino 16k rodou no Kaggle de 260M
   (`ckpt_tok000260001328.bin` + `estado.json`) até 400M em 2 GPUs, em 17.260 s
   (~4h47m40s; 140.001.082 tokens; ~20,5 min/10M em média), sem quedas/reinícios
