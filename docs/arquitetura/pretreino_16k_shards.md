@@ -217,7 +217,12 @@ tokens) foi medido com `--eval-only` em 2 GPUs Tesla T4:
 
 A melhora é monotônica de 260M a 400M (loss/token −0,29425, ~4,1%;
 perplexidade −25,5%), mas as perdas absolutas ainda são altas (ppl ~935 em
-400M) e a geração segue incoerente. Com `ckpt_tok000400002410.bin` e BPE 16k,
+400M) e a geração segue incoerente. A auditoria pareada cobre apenas
+260M/270M/280M/400M; valores históricos de 300M/350M (`avaliacao_holdout.tsv`)
+não têm pareamento de holdout/vocab/GPU confirmado e entram só como referência
+ressalvada. O critério provisório para o próximo corte rumo a 1,5B — limiares a
+calibrar, normalização `/100M` proporcional e métrica de ruído não-ASCII — está
+em `docs/arquitetura/experimentos.md`. Com `ckpt_tok000400002410.bin` e BPE 16k,
 os três prompts fixos (50 tokens) repetem o prompt e misturam fragmentos de
 português (inclusive jurídico) com tokens Unicode raros/estrangeiros e
 pontuação quebrada; `Oi Natacha` e `O que você acha` repetem o mesmo começo de

@@ -676,6 +676,19 @@ compartilham o mesmo começo de continuação (`LÚCIA - ɚ(citar o juros de Mod
 indicando baixa sensibilidade ao prompt. As amostras completas estão em
 [`docs/arquitetura/experimentos.md`](docs/arquitetura/experimentos.md).
 
+**Decisão de pré-treino (marco 400M):** a série de auditoria pareada cobre
+260M, 270M, 280M e 400M (2 GPUs T4, `mix_holdout.txt`, `vocab_16k.json` com
+SHA-256 `53f9bb…`). Os marcos de 300M/350M vêm de registro histórico
+(`avaliacao_holdout.tsv`), sem pareamento confirmado de holdout/vocab/GPU, e
+entram apenas como referência ressalvada. Para o próximo corte rumo a 1,5B, os
+limiares seguem **provisórios e a calibrar**: piso de triagem de queda
+`<= -0,04` por 50M–100M tokens, `< ~0,015` por 100M como sinal de achatamento
+e exigência de redução progressiva da fração de tokens não-ASCII/lixo em
+amostras pareadas (a coluna `/100M` é normalização proporcional, não medição
+direta). Hipóteses em aberto, parâmetros da rodada de geração e critério
+completo estão em
+[`docs/arquitetura/experimentos.md`](docs/arquitetura/experimentos.md).
+
 Dica da casa: antes de compilar, confira git status. Antes de treinar, confira os caminhos. Antes de culpar o compilador, leia a mensagem de erro inteira. Sim, inteira. Eu também queria que fosse só apertar Enter.
 
 ## 🗂️ Estrutura do projeto

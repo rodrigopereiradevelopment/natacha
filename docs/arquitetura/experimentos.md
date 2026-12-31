@@ -351,3 +351,123 @@ quebrada. `Oi Natacha` e `O que você acha` compartilham o mesmo começo de
 continuação (`LÚCIA - ɚ(citar o juros de Mod...`), indicando baixa sensibilidade
 ao prompt. A saída é incoerente e não pode ser tratada como diálogo; o ganho
 quantitativo do holdout não se traduziu em qualidade de geração.
+
+### Decisão de Pré-Treino — Natacha (Marco 400M)
+
+Registro (30/12/2026) das observações de revisão sobre o marco de 400M,
+incorporadas com as correções de origem dos marcos, unidade de referência e
+ressalvas. A seção separa fato medido, fato observado na geração, hipóteses em
+aberto e um critério **provisório** para o próximo corte rumo a 1,5B tokens.
+
+**Contexto de pareamento:** `dados/embeddings/bpe_16k/vocab_16k.json` (16.000
+tokens; SHA-256
+`53f9bb122f209ff02bf246a4201f7ca40ffd760dcca5a9ee37151bbe88721b3c`,
+conferido contra `shards_manifest.json` e `sha256.txt`), arquitetura
+`8L / 512d / 512seq` (~42M parâmetros), holdout congelado
+`dados/corpus_mix/mix_holdout.txt` (1.370 seqs / 517.757 tokens; SHA-256
+`ed1dc326ccdbc31de3ebb6d17b5efdd9bdca0a5c51dfa7049ca8af3d297d9e85`),
+execução multi-GPU (2x T4) no Kaggle. A auditoria de holdout de 30/12/2026
+cobriu **260M, 270M, 280M e 400M** com esse pareamento.
+
+#### 1. Fato medido (holdout)
+
+Série monotônica apenas nos marcos auditados. Os marcos intermediários entre
+280M e 400M (`320M`, `330M`, etc.) não constam desta auditoria e não devem ser
+lidos como amostragem contínua. Os valores de **300M e 350M** vêm de registro
+histórico (`avaliacao_holdout.tsv`, arquivo não localizado neste repositório
+nem neste ambiente); não foi possível confirmar mesmo `mix_holdout.txt`, mesmo
+`vocab_16k.json` e mesmo caminho (GPU) para essas duas medições. Por isso
+entram como **histórico não pareado com a auditoria** — referência ressalvada,
+não série homogênea.
+
+| Marco | Origem da medição | Janela | Loss / token | PPL | Δ bruto (intervalo) | Δ / 100M (normalização proporcional) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 260M | Auditoria (GPU e CPU, mesmo resultado) | — | 7,13472 | 1254,79 | — | — |
+| 270M | Auditoria (2 GPUs) | +10M | 7,06134 | 1166,00 | -0,07338 | -0,734 |
+| 280M | Auditoria (2 GPUs) | +10M | 7,01155 | 1109,37 | -0,04979 | -0,498 |
+| 300M | Histórico (`avaliacao_holdout.tsv`; não pareado) | +20M *(lacuna: 280M–300M)* | 6,971 | 1064 | -0,04055 | -0,203 |
+| 350M | Histórico (`avaliacao_holdout.tsv`; não pareado) | +50M *(lacuna: 300M–350M)* | 6,890 | 982 | -0,081 | -0,162 |
+| 400M | Auditoria (2 GPUs) | +50M *(lacuna: 350M–400M)* | 6,84047 | 934,93 | -0,04953 | -0,099 |
+
+Notas de transparência:
+
+- **Unidade:** a coluna `Δ / 100M` é apenas **normalização proporcional**
+  (`Δ bruto × 100M / tokens do intervalo`), não uma medição direta nem taxa
+  contínua observada. Os intervalos reais são 10M, 10M, 20M, 50M e 50M.
+  Para referência: 260M→400M (140M tokens) = -0,29425 no total
+  (≈ -0,210/100M); 280M→400M (120M tokens) = -0,17108 (≈ -0,143/100M);
+  350M→400M (50M tokens) = -0,04953 (≈ -0,099/100M).
+- **Salto direto 280M→400M:** o salto auditado de 280M para 400M (+120M
+  tokens) tem Δ bruto de -0,17108 (≈ -0,143/100M na normalização). A soma dos
+  três intervalos da tabela fecha com esse salto:
+  `-0,04055 + (-0,081) + (-0,04953) = -0,17108`. Isso confirma consistência
+  aritmética do registro, mas **não** confirma o pareamento de origem dos
+  marcos históricos de 300M e 350M; a tabela separa os intervalos para não
+  disfarçar lacunas de medição.
+- **Perdas absolutas:** a PPL ainda é alta (~935 em 400M). As perdas e deltas
+  desta tabela são de holdout (`--eval-only`), distintos da loss de treino por
+  lote (`batch=8`, ~6,65–6,68) registrada no log.
+
+#### 2. Fato observado (geração no checkpoint 400M)
+
+- **O que avançou:** vocabulário em português reconhecível, fragmentos
+  gramaticais curtos (`de ter sido`, `que se o nosso`) e trechos de
+  domínio/juridiquês (`recurso extraordinário com agravo regimental`,
+  `disponibilidade`).
+- **O que ainda falha:** ausência de frases completas e coerência discursiva,
+  ruído multi-script no BPE (`ɚ`, `𐭓`, `雑`, `涙`, `ろ`, `花`, `𒈨`, `₰`) e
+  colapso de prompts distintos (`Oi Natacha` e `O que você acha`) para o mesmo
+  prefixo inicial.
+- **Parâmetros da rodada de geração (30/12/2026):** checkpoint
+  `ckpt_tok000400002410.bin`; `vocab_16k.json` com SHA-256
+  `53f9bb122f209ff02bf246a4201f7ca40ffd760dcca5a9ee37151bbe88721b3c`;
+  config `vocab=16000 dim=512 layers=8 max_seq=512`; prompts `Oi Natacha`,
+  `Como vai` e `O que você acha`; `max_tokens=50` tokens novos (distinto de
+  `--max-tokens` do treino); `seed=42` fixo em `Model::generate` (não é o
+  `--seed` de treino); `temp=0,8` (default do gerador); `top_k` não
+  implementado/não aplicado (softmax sobre os 16.000 tokens; sem corte top-k);
+  `<|eos|>` interrompe a geração. O trainer não expõe flags de CLI de geração
+  nesta chamada — esses valores são os fixos de
+  `src/treino/main_train_cuda_v2.cu`. Em rodadas futuras, registrar `seed`,
+  `temp`, `top_k` e `max_tokens` efetivamente usados (o `chat_cli`, por
+  exemplo, aceita `--seed/--temp/--top-k/--max-tokens`).
+
+#### 3. Hipóteses em aberto (não conclusões)
+
+- **Prior dominante / condicionamento fraco:** os prompts curtos podem estar
+  caindo num atrator frequente do corpus por falta de capacidade/alinhamento, e
+  não apenas por temperatura baixa. **Não é conclusão** enquanto não houver
+  teste de separação.
+- **Teste de separação (proposto, ainda não executado):** variar `seed` e
+  `temperatura` mantendo o mesmo prompt e o mesmo `vocab_hash` (`sha256` de
+  `vocab_16k.json`). Se o prefixo dominante persistir, o gargalo é de
+  modelo/dados e não de decodificação. O gerador do trainer fixa
+  `seed=42`/`temp=0,8`; o teste pode ser feito pelo `chat_cli` (que expõe essas
+  flags) ou exigiria expor parâmetros no trainer, fora deste registro
+  documental.
+- **Cauda ruidosa do BPE 16k:** parte do lixo Unicode pode vir da própria
+  tabela de merges/corpus bruto, não apenas do modelo. **Hipótese em aberto.**
+- **Métrica proposta (a medir):** calcular, em amostras pareadas, a fração de
+  tokens não-ASCII e de caracteres fora do alfabeto/pontuação esperado. Ainda
+  não há medição dessa fração registrada.
+
+#### 4. Critério para o próximo corte (rumo a 1,5B)
+
+Manter a arquitetura atual de ~42M até o próximo check, condicionando a
+continuidade até 1,5B a critérios **provisórios, a calibrar** após novas
+medições pareadas. Os limiares abaixo são um chute inicial de triagem, não
+conclusões nem recomendação definitiva; devem ser substituídos assim que houver
+série uniforme (os marcos históricos de 300M/350M não servem como pontos
+pareados até a origem ser confirmada).
+
+- **Ritmo de loss (provisório, a calibrar):** a referência empírica atual é
+  -0,210/100M de 260M a 400M e -0,099/100M no último passo de 50M (ambos
+  normalizações proporcionais; ver notas acima). Como chute inicial de
+  triagem, usar um piso provisório de queda `<= -0,04` por 50M–100M tokens e
+  tratar `< ~0,015` por 100M tokens como sinal de achatamento para revisão de
+  corte — substituindo esses valores assim que houver série uniforme.
+- **Limpeza da cauda (provisório, a calibrar):** exigir redução progressiva da
+  fração de tokens não-ASCII/lixo nas amostras pareadas. Se a loss desacelerar
+  abaixo do piso calibrado e a taxa de ruído estagnar antes de 1,5B,
+  interromper o pré-treino bruto para curadoria de shards/tokenizador ou
+  reavaliação de escala.
