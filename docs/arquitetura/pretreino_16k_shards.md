@@ -80,6 +80,37 @@ Flags novas:
 | `--seed N` | semente do shuffle de shards/linhas |
 | `--gpus N` | treino em 1 (default) ou 2 GPUs (data parallel; exige `--batch` divisível por N) |
 | `--gates-only` | roda o gate numérico CPU e P2–P9 e sai sem treinar (só build CUDA) |
+| `--lr-schedule {constante,cosseno}` | schedule do LR por tokens (default `constante`, preserva execuções existentes) |
+| `--lr-pico LR` | pico do cosseno (default: valor de `--lr`) |
+| `--lr-final LR` | LR final do cosseno (default: `0.1 × --lr-pico`) |
+| `--warmup-tokens N` | warmup linear de 0 até o pico em `N` tokens (default `0`) |
+| `--alvo-tokens N` | total de tokens que ancora o fim do cosseno (obrigatório com `cosseno`) |
+
+### Schedule de LR
+
+No modo `constante` (default), `--lr` é usado diretamente e as demais flags de
+schedule são ignoradas, mantendo a trajetória idêntica à anterior. No modo
+`cosseno`, o LR de cada passo é calculado com o `gtok` de **entrada** do lote:
+sobe linearmente de 0 até `--lr-pico` durante `--warmup-tokens`; depois cai em
+cosseno (`0,5·(1+cos(π·progresso))`) até `--lr-final` em `--alvo-tokens`; após
+o alvo permanece em `--lr-final`. `--warmup-tokens` deve ser menor que
+`--alvo-tokens`.
+
+A retomada usa o `gtok` já gravado no `estado.json` (sem mudar o formato) e
+recalcula o LR a partir dele, sem reiniciar no pico. O log mostra os parâmetros
+no início (`[lr] ... gtok_inicial=... lr_inicial=...`) e o LR do lote nas
+linhas de perda (`tok=... loss=... lr=... batch=...`).
+
+Teste de equivalência no host (`--treino` em lote fixo de 8 sequências,
+`64d/2L/ff128/seq16/batch8/lr 3e-4/seed 42`, 300 épocas):
+
+- `--lr-schedule constante`: 300 linhas `Epoch` idênticas à referência
+  (sem tempo), terminando em `Epoch 300 loss=8.319 tok=38400`.
+- `--lr-schedule cosseno --lr-pico 3e-4 --lr-final 3e-5 --warmup-tokens 3000
+  --alvo-tokens 6000`: log mostrou `lr=0.0001536` em `tok=1664`, subindo a
+  `lr=0.000299616` em `tok=3200`, descendo a `lr=0.000131975` em `tok=4864` e
+  fixando `lr=3e-05` em `tok=6400`; retomada em `gtok=4096` mostrou
+  `lr_inicial=0.000220426` (cosseno no ponto certo, não o pico).
 
 O trainer confere `sha256(vocab_16k.json)` contra o manifesto; se o vocabulário
 mudou, aborta em vez de usar ids inconsistentes.

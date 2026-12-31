@@ -5766,6 +5766,34 @@ static void podar_checkpoints(const std::string& dir, int manter) {
     }
 }
 
+// Schedule de LR por tokens processados (gtok de entrada do lote).
+// - constante: retorna o --lr atual, preservando o comportamento antigo.
+// - cosseno: warmup linear de 0 ao pico em [0, warmup_tokens]; depois
+//   cosseno do pico ao lr-final ate alvo_tokens; apos o alvo, lr-final.
+static float calcular_lr_passo(const std::string& schedule, float lr_base,
+                               float lr_pico, float lr_final,
+                               long warmup_tokens, long alvo_tokens,
+                               long gtok) {
+    if (schedule == "constante") return lr_base;
+    if (warmup_tokens > 0 && gtok < warmup_tokens) {
+        const double prog = static_cast<double>(gtok) /
+                            static_cast<double>(warmup_tokens);
+        return static_cast<float>(static_cast<double>(lr_pico) * prog);
+    }
+    if (gtok >= alvo_tokens) return lr_final;
+    const long inicio = warmup_tokens;
+    const long fim = alvo_tokens;
+    if (fim <= inicio) return lr_final;
+    const double prog = static_cast<double>(gtok - inicio) /
+                        static_cast<double>(fim - inicio);
+    const double prog_clamped = std::max(0.0, std::min(1.0, prog));
+    const double fator = 0.5 * (1.0 + std::cos(M_PI * prog_clamped));
+    return static_cast<float>(static_cast<double>(lr_final) +
+                              (static_cast<double>(lr_pico) -
+                               static_cast<double>(lr_final)) *
+                                  fator);
+}
+
 // ============================================================================
 // Main
 // ============================================================================
@@ -5781,6 +5809,13 @@ int main(int argc, char** argv) {
     long max_tokens = 1000000;
     long save_every = 0;
     float lr = 1e-3f;
+    std::string lr_schedule = "constante";
+    bool lr_pico_explicit = false;
+    bool lr_final_explicit = false;
+    float lr_pico = lr;
+    float lr_final = 0.0f;
+    long warmup_tokens = 0;
+    long alvo_tokens = 0;
     bool eval_only = false;
     bool eval_cpu = false;
     int gpus = 1;  // treino: 1 (padrao) ou 2 (data parallel)
@@ -5841,6 +5876,21 @@ int main(int argc, char** argv) {
         else if (a == "--epochs" && i + 1 < argc) epochs = std::stoi(argv[++i]);
         else if (a == "--batch" && i + 1 < argc) batch = std::stoi(argv[++i]);
         else if (a == "--lr" && i + 1 < argc) lr = std::stof(argv[++i]);
+        else if (a == "--lr-schedule" && i + 1 < argc) lr_schedule = argv[++i];
+        else if (a == "--lr-pico" && i + 1 < argc) {
+            lr_pico = std::stof(argv[++i]);
+            lr_pico_explicit = true;
+        }
+        else if (a == "--lr-final" && i + 1 < argc) {
+            lr_final = std::stof(argv[++i]);
+            lr_final_explicit = true;
+        }
+        else if (a == "--warmup-tokens" && i + 1 < argc) {
+            warmup_tokens = std::stol(argv[++i]);
+        }
+        else if (a == "--alvo-tokens" && i + 1 < argc) {
+            alvo_tokens = std::stol(argv[++i]);
+        }
         else if (a == "--max-seq" && i + 1 < argc) max_seq = std::stoi(argv[++i]);
         else if (a == "--dim" && i + 1 < argc) dim = std::stoi(argv[++i]);
         else if (a == "--layers" && i + 1 < argc) layers = std::stoi(argv[++i]);
@@ -5864,6 +5914,37 @@ int main(int argc, char** argv) {
         else if (a == "--gates-only") gates_only = true;
         else if (a == "--eval-only" || a == "--avaliar") eval_only = true;
         else if (a == "--eval-cpu") eval_cpu = true;
+    }
+
+    if (lr_schedule != "constante" && lr_schedule != "cosseno") {
+        std::cerr << "ERRO: --lr-schedule deve ser constante ou cosseno "
+                     "(recebido " << lr_schedule << ")." << std::endl;
+        return 2;
+    }
+    if (!lr_pico_explicit) lr_pico = lr;
+    if (!lr_final_explicit) lr_final = 0.1f * lr_pico;
+    if (lr_schedule == "cosseno") {
+        if (warmup_tokens < 0) {
+            std::cerr << "ERRO: --warmup-tokens nao pode ser negativo."
+                      << std::endl;
+            return 2;
+        }
+        if (alvo_tokens <= 0) {
+            std::cerr << "ERRO: --lr-schedule cosseno exige --alvo-tokens > 0."
+                      << std::endl;
+            return 2;
+        }
+        if (warmup_tokens >= alvo_tokens) {
+            std::cerr << "ERRO: --warmup-tokens (" << warmup_tokens
+                      << ") deve ser menor que --alvo-tokens (" << alvo_tokens
+                      << ") no schedule cosseno." << std::endl;
+            return 2;
+        }
+        if (lr_pico < 0.0f || lr_final < 0.0f) {
+            std::cerr << "ERRO: --lr-pico e --lr-final devem ser >= 0."
+                      << std::endl;
+            return 2;
+        }
     }
 
     if (dim <= 0 || layers <= 0 || ff <= 0 || max_seq <= 0 || heads <= 0) {
@@ -6486,6 +6567,17 @@ int main(int argc, char** argv) {
     const int batch_size = std::max(1, batch);
     long gtok = retomando ? est.gtok : 0;
     long step = retomando ? est.step : 0;
+    std::cout << "[lr] schedule=" << lr_schedule
+              << " lr_base=" << lr
+              << " lr_pico=" << lr_pico
+              << " lr_final=" << lr_final
+              << " warmup_tokens=" << warmup_tokens
+              << " alvo_tokens=" << alvo_tokens
+              << " gtok_inicial=" << gtok
+              << " lr_inicial="
+              << calcular_lr_passo(lr_schedule, lr, lr_pico, lr_final,
+                                   warmup_tokens, alvo_tokens, gtok)
+              << "\n";
     long next_save_tok = save_every;
     if (save_every > 0) {
         if (gtok >= next_save_tok) {
@@ -6596,6 +6688,12 @@ int main(int argc, char** argv) {
             const int bs = static_cast<int>(lote.size());
             if (bs <= 0) break;
 
+            // LR do passo calculado com o gtok de entrada do lote (antes de
+            // somar os tokens processados); a retomada reproduz o mesmo LR.
+            const float lr_passo = calcular_lr_passo(
+                lr_schedule, lr, lr_pico, lr_final, warmup_tokens,
+                alvo_tokens, gtok);
+
             // Acumula gradientes normalizando pelo tamanho real do lote.
             model.zero_grad();
             const float escala = 1.0f / static_cast<float>(bs);
@@ -6659,9 +6757,9 @@ int main(int argc, char** argv) {
                           << (allreduce_dp->p2p ? "P2P" : "HOST") << ")\n";
 
                 CUDA_CHECK(cudaSetDevice(cuda_ctx.device_id));
-                buffers.sgd_step_device(lr, cuda_ctx.handle);
+                buffers.sgd_step_device(lr_passo, cuda_ctx.handle);
                 CUDA_CHECK(cudaSetDevice(cuda_ctx2->device_id));
-                buffers2->sgd_step_device(lr, cuda_ctx2->handle);
+                buffers2->sgd_step_device(lr_passo, cuda_ctx2->handle);
                 CUDA_CHECK(cudaSetDevice(cuda_ctx.device_id));
             } else {
                 // Modo 1 GPU (padrao): caminho original, sem all-reduce.
@@ -6685,15 +6783,16 @@ int main(int argc, char** argv) {
             eloss += loss_lote;
             cnt += bs;
 #ifdef __CUDACC__
-            if (gpus != 2) buffers.sgd_step_device(lr, cuda_ctx.handle);
+            if (gpus != 2) buffers.sgd_step_device(lr_passo, cuda_ctx.handle);
 #else
-            model.sgd_step(lr);
+            model.sgd_step(lr_passo);
 #endif
             step++;
 
             if (cnt >= next_print) {
                 std::cout << "  tok=" << gtok << " loss=" << std::setprecision(4)
-                          << eloss / cnt << " batch=" << bs << "\n";
+                          << eloss / cnt << " lr=" << std::setprecision(6)
+                          << lr_passo << " batch=" << bs << "\n";
                 while (next_print <= cnt) next_print += 100;
             }
 
